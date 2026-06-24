@@ -1,3 +1,4 @@
+-- +goose Up
 CREATE TABLE IF NOT EXISTS accounts (
     account_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     document_number VARCHAR(20) NOT NULL UNIQUE
@@ -23,3 +24,9 @@ CREATE TABLE IF NOT EXISTS transactions (
     FOREIGN KEY (account_id) REFERENCES accounts(account_id),
     FOREIGN KEY (operation_type_id) REFERENCES operation_types(operation_type_id)
 );
+
+
+-- +goose Down
+DROP TABLE IF EXISTS transactions;
+DROP TABLE IF EXISTS operation_types;
+DROP TABLE IF EXISTS accounts;

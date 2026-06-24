@@ -2,24 +2,18 @@ package migrate
 
 import (
 	"database/sql"
-	_ "embed"
-	"fmt"
-	"strings"
+	"embed"
+
+	"github.com/pressly/goose/v3"
 )
 
-//go:embed migrations/001_init.sql
-var initSQL string
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
 
-// Run executes embedded SQL migrations. Statements are split on ";" since the MySQL driver doesn't support multi-statement exec.
 func Run(db *sql.DB) error {
-	for _, stmt := range strings.Split(initSQL, ";") {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
-		}
-		if _, err := db.Exec(stmt); err != nil {
-			return fmt.Errorf("migration failed: %w", err)
-		}
+	goose.SetBaseFS(migrationsFS)
+	if err := goose.SetDialect("mysql"); err != nil {
+		return err
 	}
-	return nil
+	return goose.Up(db, "migrations")
 }
