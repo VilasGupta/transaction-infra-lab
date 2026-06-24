@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/go-sql-driver/mysql"
 	"github.com/shopspring/decimal"
-	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 )
 
 // MySQLStore implements Store using a MySQL database.
@@ -63,8 +63,8 @@ func isDuplicateKey(err error) bool {
 func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, error) {
 	var account model.Account
 	err := s.db.QueryRowContext(ctx,
-		"SELECT account_id, document_number FROM accounts WHERE account_id = ?", id,
-	).Scan(&account.AccountID, &account.DocumentNumber)
+		"SELECT account_id, document_number, balance FROM accounts WHERE account_id = ?", id,
+	).Scan(&account.AccountID, &account.DocumentNumber, &account.Balance)
 
 	// Map sql.ErrNoRows to our sentinel so the handler can return 404
 	if err == sql.ErrNoRows {
@@ -75,8 +75,38 @@ func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, e
 
 // CreateTransaction inserts a transaction and re-queries it to capture the server-generated event_date.
 func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error) {
+	dbTX, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.Transaction{}, err
+	}
+
+	defer dbTX.Rollback()
+
+	var currentBalance decimal.Decimal
+
+	err = dbTX.QueryRowContext(ctx,
+		"SELECT balance from accounts where account_id = ? for UPDATE", accountID,
+	).Scan(&currentBalance)
+
+	if err != nil {
+		return model.Transaction{}, err
+	}
+
+	newBalance := currentBalance.Add(amount)
+
+	if newBalance.IsNegative() {
+		return model.Transaction{}, ErrInsufficientBalance
+	}
+
+	_, err = dbTX.ExecContext(ctx,
+		"UPDATE accounts SET balance = ? where account_id = ?", newBalance.StringFixed(2), accountID)
+
+	if err != nil {
+		return model.Transaction{}, err
+	}
+
 	// Insert with StringFixed(2) to match the DECIMAL(15,2) column precision
-	result, err := s.db.ExecContext(ctx,
+	result, err := dbTX.ExecContext(ctx,
 		"INSERT INTO transactions (account_id, operation_type_id, amount) VALUES (?, ?, ?)",
 		accountID, operationTypeID, amount.StringFixed(2))
 	if err != nil {
@@ -90,9 +120,17 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 
 	// Re-query to get the server-generated event_date (DEFAULT CURRENT_TIMESTAMP)
 	var tx model.Transaction
-	err = s.db.QueryRowContext(ctx,
+	err = dbTX.QueryRowContext(ctx,
 		"SELECT transaction_id, account_id, operation_type_id, amount, event_date FROM transactions WHERE transaction_id = ?", id,
 	).Scan(&tx.TransactionID, &tx.AccountID, &tx.OperationTypeID, &tx.Amount, &tx.EventDate)
+
+	if err != nil {
+		return model.Transaction{}, err
+	}
+
+	if err := dbTX.Commit(); err != nil {
+		return model.Transaction{}, err
+	}
 
 	return tx, err
 }

@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 
-	"github.com/shopspring/decimal"
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
+	"github.com/shopspring/decimal"
 )
 
 var (
-	ErrNotFound  = errors.New("not found")
-	ErrDuplicate = errors.New("duplicate")
+	ErrNotFound            = errors.New("not found")
+	ErrDuplicate           = errors.New("duplicate")
+	ErrInsufficientBalance = errors.New("insufficient balance")
 )
 
 // Store defines the persistence operations for accounts and transactions.

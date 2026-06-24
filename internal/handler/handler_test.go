@@ -45,12 +45,12 @@ func setupRouter(h *Handler) *http.ServeMux {
 
 func TestCreateAccount(t *testing.T) {
 	tests := []struct {
-		name         string
-		body         string
-		mockFn       func(ctx context.Context, docNum string) (model.Account, error)
-		wantStatus   int
-		wantAccount  *model.Account
-		wantErrMsg   string
+		name        string
+		body        string
+		mockFn      func(ctx context.Context, docNum string) (model.Account, error)
+		wantStatus  int
+		wantAccount *model.Account
+		wantErrMsg  string
 	}{
 		{
 			name: "success",
@@ -59,7 +59,7 @@ func TestCreateAccount(t *testing.T) {
 				return model.Account{AccountID: 1, DocumentNumber: docNum}, nil
 			},
 			wantStatus:  http.StatusCreated,
-			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "12345678900"},
+			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "12345678900", Balance: decimal.NewFromInt(0)},
 		},
 		{
 			name:       "missing document_number",
@@ -80,7 +80,7 @@ func TestCreateAccount(t *testing.T) {
 				return model.Account{AccountID: 1, DocumentNumber: "12345678900"}, store.ErrDuplicate
 			},
 			wantStatus:  http.StatusOK,
-			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "12345678900"},
+			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "12345678900", Balance: decimal.NewFromInt(0)},
 		},
 		{
 			name: "store error",
@@ -145,7 +145,7 @@ func TestGetAccount(t *testing.T) {
 				return model.Account{AccountID: 1, DocumentNumber: "12345678900"}, nil
 			},
 			wantStatus:  http.StatusOK,
-			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "12345678900"},
+			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "12345678900", Balance: decimal.NewFromInt(0)},
 		},
 		{
 			name:      "not found",
@@ -212,13 +212,13 @@ func TestCreateTransaction(t *testing.T) {
 	fixedTime := time.Date(2020, 1, 1, 10, 32, 7, 0, time.UTC)
 
 	tests := []struct {
-		name        string
-		body        string
-		getAccFn    func(ctx context.Context, id int64) (model.Account, error)
-		createTxFn  func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
-		wantStatus  int
-		wantAmount  *decimal.Decimal
-		wantErrMsg  string
+		name       string
+		body       string
+		getAccFn   func(ctx context.Context, id int64) (model.Account, error)
+		createTxFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
+		wantStatus int
+		wantAmount *decimal.Decimal
+		wantErrMsg string
 	}{
 		{
 			name: "credit voucher stores positive amount",
@@ -331,12 +331,23 @@ func TestCreateTransaction(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 			wantErrMsg: "failed to create transaction",
 		},
+		{
+			name: "insufficient balance",
+			body: `{"account_id":1, "operation_type_id":1, "amount":1000}`,
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1}, nil
+			},
+			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal) (model.Transaction, error) {
+				return model.Transaction{}, store.ErrInsufficientBalance
+			},
+			wantStatus: http.StatusUnprocessableEntity,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ms := &mockStore{
-				getAccountFn: tt.getAccFn,
+				getAccountFn:        tt.getAccFn,
 				createTransactionFn: tt.createTxFn,
 			}
 			if ms.getAccountFn == nil {
