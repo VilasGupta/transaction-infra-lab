@@ -11,6 +11,8 @@ definitions:
     properties:
       account_id:
         type: integer
+      balance:
+        type: number
       document_number:
         type: string
     type: object
@@ -26,6 +28,41 @@ definitions:
       amount:
         type: number
       operation_type_id:
+        type: integer
+    type: object
+  model.Pagination:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  model.StatementResponse:
+    properties:
+      account_id:
+        type: integer
+      balance:
+        type: number
+      pagination:
+        $ref: '#/definitions/model.Pagination'
+      transactions:
+        items:
+          $ref: '#/definitions/model.StatementTransaction'
+        type: array
+    type: object
+  model.StatementTransaction:
+    properties:
+      amount:
+        type: number
+      event_date:
+        type: string
+      operation_type_id:
+        type: integer
+      running_balance:
+        type: number
+      transaction_id:
         type: integer
     type: object
   model.Transaction:
@@ -112,6 +149,47 @@ paths:
           schema:
             $ref: '#/definitions/handler.errorResponse'
       summary: Get account
+      tags:
+      - accounts
+  /accounts/{accountId}/statement:
+    get:
+      description: Retrieve account statement by account ID
+      parameters:
+      - description: Account ID
+        in: path
+        name: accountId
+        required: true
+        type: integer
+      - default: 10
+        description: Number of transactions per page
+        in: query
+        name: limit
+        type: integer
+      - default: 0
+        description: Number of transactions to skip
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatementResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Get account statement
       tags:
       - accounts
   /transactions:

@@ -92,3 +92,67 @@ func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
 
 	respondJSON(w, http.StatusOK, account)
 }
+
+// AccountStatement retrieves an account statement by ID.
+// @Summary Get account statement
+// @Description Retrieve account statement by account ID
+// @Tags accounts
+// @Produce json
+// @Param accountId path int true "Account ID"
+// @Param limit query int false "Number of transactions per page" default(10)
+// @Param offset query int false "Number of transactions to skip" default(0)
+// @Success 200 {object} model.StatementResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /accounts/{accountId}/statement [get]
+func (h *Handler) AccountStatement(w http.ResponseWriter, r *http.Request) {
+	// Parse account ID from URL path
+	idStr := r.PathValue("accountId")
+
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "invalid account id")
+		return
+	}
+
+	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil || limit <= 0 {
+		limit = 10
+	}
+
+	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+	if err != nil || offset < 0 {
+		offset = 0
+	}
+
+	// Fetch account from store
+	account, err := h.store.GetAccount(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(w, http.StatusNotFound, "account not found")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	transaction, total, err := h.store.AccountStatement(r.Context(), id, limit, offset)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch statement")
+		return
+	}
+
+	response := model.StatementResponse{
+		AccountID:    account.AccountID,
+		Balance:      account.Balance,
+		Transactions: transaction,
+		Pagination: model.Pagination{
+			Limit:  limit,
+			Offset: offset,
+			Total:  total,
+		},
+	}
+
+	respondJSON(w, http.StatusOK, response)
+}

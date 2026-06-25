@@ -15,8 +15,9 @@ const (
 )
 
 type Account struct {
-	AccountID      int64  `json:"account_id"`
-	DocumentNumber string `json:"document_number"`
+	AccountID      int64           `json:"account_id"`
+	DocumentNumber string          `json:"document_number"`
+	Balance        decimal.Decimal `json:"balance"`
 }
 
 type Transaction struct {
@@ -25,6 +26,27 @@ type Transaction struct {
 	OperationTypeID int             `json:"operation_type_id"`
 	Amount          decimal.Decimal `json:"amount"`
 	EventDate       time.Time       `json:"event_date"`
+}
+
+type StatementTransaction struct {
+	TransactionID   int64           `json:"transaction_id"`
+	OperationTypeID int             `json:"operation_type_id"`
+	Amount          decimal.Decimal `json:"amount"`
+	EventDate       time.Time       `json:"event_date"`
+	RunningBalance  decimal.Decimal `json:"running_balance"`
+}
+
+type StatementResponse struct {
+	AccountID    int64                  `json:"account_id"`
+	Balance      decimal.Decimal        `json:"balance"`
+	Transactions []StatementTransaction `json:"transactions"`
+	Pagination   Pagination             `json:"pagination"`
+}
+
+type Pagination struct {
+	Limit  int `json:"limit"`
+	Offset int `json:"offset"`
+	Total  int `json:"total"`
 }
 
 type CreateAccountRequest struct {

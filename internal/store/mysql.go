@@ -73,6 +73,43 @@ func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, e
 	return account, err
 }
 
+func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error) {
+	var total int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM transactions WHERE account_id = ?", accountID,
+	).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT transaction_id, operation_type_id, amount, event_date,
+		        SUM(amount) OVER (ORDER BY event_date ASC, transaction_id ASC) AS running_balance
+		 FROM transactions
+		 WHERE account_id = ?
+		 ORDER BY event_date DESC, transaction_id DESC
+		 LIMIT ? OFFSET ?`,
+		accountID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var transactions []model.StatementTransaction
+	for rows.Next() {
+		var t model.StatementTransaction
+		if err := rows.Scan(&t.TransactionID, &t.OperationTypeID, &t.Amount, &t.EventDate, &t.RunningBalance); err != nil {
+			return nil, 0, err
+		}
+		transactions = append(transactions, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	return transactions, total, nil
+}
+
 // CreateTransaction inserts a transaction and re-queries it to capture the server-generated event_date.
 func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error) {
 	dbTX, err := s.db.BeginTx(ctx, nil)

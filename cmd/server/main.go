@@ -66,6 +66,7 @@ func main() {
 	mux.Handle("GET /swagger/", httpSwagger.WrapHandler)
 	mux.HandleFunc("POST /accounts", h.CreateAccount)
 	mux.HandleFunc("GET /accounts/{accountId}", h.GetAccount)
+	mux.HandleFunc("GET /accounts/{accountId}/statement", h.AccountStatement)
 	mux.HandleFunc("POST /transactions", h.CreateTransaction)
 
 	srv := &http.Server{
