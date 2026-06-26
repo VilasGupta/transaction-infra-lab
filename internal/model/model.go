@@ -12,6 +12,8 @@ const (
 	OperationPurchaseInstallment = 2
 	OperationWithdrawal          = 3
 	OperationCreditVoucher       = 4
+	OperationTransferIn          = 5
+	OperationTransferOut         = 6
 )
 
 type Account struct {
@@ -23,6 +25,7 @@ type Account struct {
 type Transaction struct {
 	TransactionID   int64           `json:"transaction_id"`
 	AccountID       int64           `json:"account_id"`
+	TransferID      *string         `json:"transfer_id,omitempty"`
 	OperationTypeID int             `json:"operation_type_id"`
 	Amount          decimal.Decimal `json:"amount"`
 	EventDate       time.Time       `json:"event_date"`
@@ -59,12 +62,20 @@ type CreateTransactionRequest struct {
 	Amount          decimal.Decimal `json:"amount"`
 }
 
+type TransferRequest struct {
+	FromAccountID int64           `json:"from_account_id"`
+	ToAccountID   int64           `json:"to_account_id"`
+	Amount        decimal.Decimal `json:"amount"`
+}
+
 // operationTypeSigns maps each operation type to its sign multiplier: purchases and withdrawals are negative, credit vouchers are positive.
 var operationTypeSigns = map[int]decimal.Decimal{
 	OperationNormalPurchase:      decimal.NewFromInt(-1),
 	OperationPurchaseInstallment: decimal.NewFromInt(-1),
 	OperationWithdrawal:          decimal.NewFromInt(-1),
 	OperationCreditVoucher:       decimal.NewFromInt(1),
+	OperationTransferIn:          decimal.NewFromInt(1),
+	OperationTransferOut:         decimal.NewFromInt(-1),
 }
 
 // ApplySign forces the correct sign on amount based on operation type. Always uses the absolute value of amount to prevent double-negation.

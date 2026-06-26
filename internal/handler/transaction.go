@@ -72,3 +72,75 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 
 	respondJSON(w, http.StatusCreated, tx)
 }
+
+// Transfer sends money from one account to another.
+// @Summary Transfer
+// @Description Create a transfer request between 2 accounts with a positive amount
+// @Tags transactions
+// @Accept json
+// @Produce json
+// @Param request body model.TransferRequest true "Transfer creation payload"
+// @Success 201 {object} []model.Transaction
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /transfer [post]
+func (h *Handler) Transfer(w http.ResponseWriter, r *http.Request) {
+	// Decode and validate request body
+	var req model.TransferRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	if req.FromAccountID <= 0 || req.ToAccountID <= 0 {
+		respondError(w, http.StatusBadRequest, "account ids are required")
+		return
+	}
+
+	// Client always sends a positive amount; reject zero or negative
+	if req.Amount.LessThanOrEqual(decimal.Zero) {
+		respondError(w, http.StatusBadRequest, "amount must be greater than zero")
+		return
+	}
+
+	// Verify the account exist before creating the transaction
+	_, err := h.store.GetAccount(r.Context(), req.FromAccountID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(w, http.StatusNotFound, "account not found")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	// Verify the account exist before creating the transaction
+	_, err = h.store.GetAccount(r.Context(), req.ToAccountID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(w, http.StatusNotFound, "account not found")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	if req.FromAccountID == req.ToAccountID {
+		respondError(w, http.StatusBadRequest, "cannot send to your own account")
+		return
+	}
+
+	// Persist transaction with the signed amount
+	tx, err := h.store.Transfer(r.Context(), req.FromAccountID, req.ToAccountID, req.Amount)
+	if err != nil {
+		if errors.Is(err, store.ErrInsufficientBalance) {
+			respondError(w, http.StatusUnprocessableEntity, "insufficient balance")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "failed to create transfer")
+		return
+	}
+
+	respondJSON(w, http.StatusOK, tx)
+}

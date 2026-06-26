@@ -21,6 +21,7 @@ type mockStore struct {
 	createAccountFn     func(ctx context.Context, docNum string) (model.Account, error)
 	getAccountFn        func(ctx context.Context, id int64) (model.Account, error)
 	createTransactionFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
+	transferFn          func(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error)
 	accountStatementFn  func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
 }
 
@@ -40,12 +41,16 @@ func (m *mockStore) AccountStatement(ctx context.Context, accountID int64, limit
 	return m.accountStatementFn(ctx, accountID, limit, offset)
 }
 
+func (m *mockStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error) {
+	return m.transferFn(ctx, fromAccountID, toAccountID, amount)
+}
 func setupRouter(h *Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /accounts", h.CreateAccount)
 	mux.HandleFunc("GET /accounts/{accountId}", h.GetAccount)
 	mux.HandleFunc("POST /transactions", h.CreateTransaction)
 	mux.HandleFunc("GET /accounts/{accountId}/statement", h.AccountStatement)
+	mux.HandleFunc("POST /transfer", h.Transfer)
 
 	return mux
 }

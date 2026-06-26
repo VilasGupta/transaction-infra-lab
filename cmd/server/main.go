@@ -68,6 +68,7 @@ func main() {
 	mux.HandleFunc("GET /accounts/{accountId}", h.GetAccount)
 	mux.HandleFunc("GET /accounts/{accountId}/statement", h.AccountStatement)
 	mux.HandleFunc("POST /transactions", h.CreateTransaction)
+	mux.HandleFunc("POST /transfer", h.Transfer)
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.serverPort,

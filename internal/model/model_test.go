@@ -54,7 +54,7 @@ func TestApplySign(t *testing.T) {
 		},
 		{
 			name:            "invalid operation type returns error",
-			operationTypeID: 5,
+			operationTypeID: 100,
 			amount:          decimal.NewFromFloat(10.0),
 			wantErr:         true,
 		},

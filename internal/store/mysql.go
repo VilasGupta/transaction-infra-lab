@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -170,4 +172,139 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 	}
 
 	return tx, err
+}
+
+func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error) {
+	//being txn
+	dbTx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	defer dbTx.Rollback()
+
+	var firstID, secondID int64
+	var tx1 model.Account
+	var tx2 model.Account
+
+	if fromAccountID > toAccountID {
+		firstID, secondID = toAccountID, fromAccountID
+	} else {
+		firstID, secondID = fromAccountID, toAccountID
+	}
+
+	//Deterministic locking
+	//lock first row
+	err = dbTx.QueryRowContext(ctx,
+		"SELECT balance from accounts where account_id = ? for update", firstID,
+	).Scan(&tx1.Balance)
+
+	if err != nil {
+		return nil, err
+	}
+
+	//lock 2nd row
+	err = dbTx.QueryRowContext(ctx,
+		"SELECT balance from accounts where account_id = ? for update", secondID,
+	).Scan(&tx2.Balance)
+
+	if err != nil {
+		return nil, err
+	}
+
+	//validate from account balance
+	var fromAccountCurBalance, toAccountCurBalance decimal.Decimal
+
+	if firstID == fromAccountID {
+		fromAccountCurBalance = tx1.Balance
+		toAccountCurBalance = tx2.Balance
+	} else {
+		fromAccountCurBalance = tx2.Balance
+		toAccountCurBalance = tx1.Balance
+	}
+
+	fromAccountNewBalance := fromAccountCurBalance.Sub(amount)
+	toAccountNewBalance := toAccountCurBalance.Add(amount)
+	if fromAccountCurBalance.LessThan(amount) {
+		return nil, ErrInsufficientBalance
+	}
+
+	//update from account balance
+	_, err = dbTx.ExecContext(ctx,
+		"UPDATE accounts set balance = ? where account_id = ?", fromAccountNewBalance.StringFixed(2), fromAccountID,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	//update to account balance
+	_, err = dbTx.ExecContext(ctx,
+		"UPDATE accounts set balance = ? where account_id = ?", toAccountNewBalance.StringFixed(2), toAccountID,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	//create an entry in transaction table for from account
+	uuid := uuid.NewString()
+	now := time.Now()
+
+	fromResult, err := dbTx.ExecContext(ctx,
+		"INSERT INTO transactions (account_id, transfer_id, operation_type_id, amount, event_date) VALUES (?, ?, ?, ?, ?)",
+		fromAccountID, uuid, model.OperationTransferOut, amount.Neg(), now,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	//create an entry in transaction table for to account
+	toResult, err := dbTx.ExecContext(ctx,
+		"INSERT INTO transactions (account_id, transfer_id, operation_type_id, amount, event_date) VALUES (?, ?, ?, ?, ?)",
+		toAccountID, uuid, model.OperationTransferIn, amount.Abs(), now,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	err = dbTx.Commit()
+	if err != nil {
+		return nil, err
+	}
+
+	//prepare result
+	var result []model.Transaction
+
+	fromID, err := fromResult.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+
+	toID, err := toResult.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+
+	result = append(result, model.Transaction{
+		TransactionID:   fromID,
+		AccountID:       fromAccountID,
+		TransferID:      &uuid,
+		OperationTypeID: model.OperationTransferOut,
+		Amount:          amount.Neg(),
+		EventDate:       now,
+	})
+
+	result = append(result, model.Transaction{
+		TransactionID:   toID,
+		AccountID:       toAccountID,
+		TransferID:      &uuid,
+		OperationTypeID: model.OperationTransferIn,
+		Amount:          amount.Abs(),
+		EventDate:       now,
+	})
+
+	return result, nil
 }
