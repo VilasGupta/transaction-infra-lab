@@ -121,6 +121,11 @@ func (h *Handler) AccountStatement(w http.ResponseWriter, r *http.Request) {
 		limit = 10
 	}
 
+	if limit > 100 {
+		respondError(w, http.StatusBadRequest, "limit upto 100 only")
+		return
+	}
+
 	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
 	if err != nil || offset < 0 {
 		offset = 0

@@ -20,8 +20,8 @@ import (
 type mockStore struct {
 	createAccountFn     func(ctx context.Context, docNum string) (model.Account, error)
 	getAccountFn        func(ctx context.Context, id int64) (model.Account, error)
-	createTransactionFn  func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
-	accountStatementFn   func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
+	createTransactionFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
+	accountStatementFn  func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
 }
 
 func (m *mockStore) CreateAccount(ctx context.Context, docNum string) (model.Account, error) {
@@ -206,6 +206,173 @@ func TestGetAccount(t *testing.T) {
 				assert.Equal(t, *tt.wantAccount, got)
 			}
 
+			if tt.wantErrMsg != "" {
+				var got errorResponse
+				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
+				assert.Equal(t, tt.wantErrMsg, got.Message)
+			}
+		})
+	}
+}
+
+func TestGetAccountStatement(t *testing.T) {
+	fixedTime := time.Date(2026, 6, 24, 10, 0, 0, 0, time.UTC)
+
+	// Step 1: Define the shape of each test case
+	// - url: the GET request we send (path + query params)
+	// - getAccFn: what the mock store returns when handler calls GetAccount
+	// - getAccStatementFn: what the mock store returns when handler calls AccountStatement
+	// - wantStatus: the HTTP status code we expect
+	// - wantResponse: the full response body we expect (nil = don't check)
+	// - wantErrMsg: the error message we expect (empty = don't check)
+	tests := []struct {
+		name              string
+		url               string
+		getAccFn          func(ctx context.Context, id int64) (model.Account, error)
+		getAccStatementFn func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
+		wantStatus        int
+		wantResponse      *model.StatementResponse
+		wantErrMsg        string
+	}{
+		// Step 2: List all scenarios as test cases
+
+		// Happy path: account exists, has transactions
+		{
+			name: "success",
+			url:  "/accounts/1/statement?limit=10&offset=0",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1, DocumentNumber: "12345678900", Balance: decimal.NewFromInt(100)}, nil
+			},
+			getAccStatementFn: func(_ context.Context, _ int64, _ int, _ int) ([]model.StatementTransaction, int, error) {
+				return []model.StatementTransaction{
+					{TransactionID: 1, OperationTypeID: 4, Amount: decimal.NewFromInt(100), EventDate: fixedTime, RunningBalance: decimal.NewFromInt(100)},
+				}, 1, nil
+			},
+			wantStatus: http.StatusOK,
+			wantResponse: &model.StatementResponse{
+				AccountID: 1,
+				Balance:   decimal.NewFromInt(100),
+				Transactions: []model.StatementTransaction{
+					{TransactionID: 1, OperationTypeID: 4, Amount: decimal.NewFromInt(100), EventDate: fixedTime, RunningBalance: decimal.NewFromInt(100)},
+				},
+				Pagination: model.Pagination{Limit: 10, Offset: 0, Total: 1},
+			},
+		},
+		// Account exists but has no transactions yet
+		{
+			name: "empty transactions",
+			url:  "/accounts/1/statement",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1, DocumentNumber: "12345678900", Balance: decimal.NewFromInt(0)}, nil
+			},
+			getAccStatementFn: func(_ context.Context, _ int64, _ int, _ int) ([]model.StatementTransaction, int, error) {
+				return []model.StatementTransaction{}, 0, nil
+			},
+			wantStatus: http.StatusOK,
+			wantResponse: &model.StatementResponse{
+				AccountID:    1,
+				Balance:      decimal.NewFromInt(0),
+				Transactions: []model.StatementTransaction{},
+				Pagination:   model.Pagination{Limit: 10, Offset: 0, Total: 0},
+			},
+		},
+		// GetAccount returns ErrNotFound -> handler should return 404
+		{
+			name: "account not found",
+			url:  "/accounts/999/statement",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{}, store.ErrNotFound
+			},
+			wantStatus: http.StatusNotFound,
+			wantErrMsg: "account not found",
+		},
+		// Path param is not a number -> handler should return 400 before calling any store method
+		{
+			name:       "invalid account id",
+			url:        "/accounts/abc/statement",
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "invalid account id",
+		},
+		// Limit > 100 -> handler rejects with 400 before calling AccountStatement
+		{
+			name:       "limit exceeds max",
+			url:        "/accounts/1/statement?limit=999",
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "limit upto 100 only",
+		},
+		// AccountStatement store method fails -> handler should return 500
+		{
+			name: "store statement error",
+			url:  "/accounts/1/statement",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1}, nil
+			},
+			getAccStatementFn: func(_ context.Context, _ int64, _ int, _ int) ([]model.StatementTransaction, int, error) {
+				return nil, 0, assert.AnError
+			},
+			wantStatus: http.StatusInternalServerError,
+			wantErrMsg: "failed to fetch statement",
+		},
+		// No query params -> handler should default to limit=10, offset=0
+		{
+			name: "defaults limit and offset when not provided",
+			url:  "/accounts/1/statement",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1, Balance: decimal.NewFromInt(0)}, nil
+			},
+			getAccStatementFn: func(_ context.Context, _ int64, _ int, _ int) ([]model.StatementTransaction, int, error) {
+				return []model.StatementTransaction{}, 0, nil
+			},
+			wantStatus: http.StatusOK,
+			wantResponse: &model.StatementResponse{
+				AccountID:    1,
+				Balance:      decimal.NewFromInt(0),
+				Transactions: []model.StatementTransaction{},
+				Pagination:   model.Pagination{Limit: 10, Offset: 0, Total: 0},
+			},
+		},
+	}
+
+	// Step 3: Loop runs each test case through the handler
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Create a fake store with the mock functions from this test case
+			ms := &mockStore{
+				getAccountFn:       tt.getAccFn,
+				accountStatementFn: tt.getAccStatementFn,
+			}
+			// Default mocks for cases that fail before calling the store (e.g., invalid id)
+			if ms.getAccountFn == nil {
+				ms.getAccountFn = func(_ context.Context, _ int64) (model.Account, error) {
+					return model.Account{}, nil
+				}
+			}
+			if ms.accountStatementFn == nil {
+				ms.accountStatementFn = func(_ context.Context, _ int64, _ int, _ int) ([]model.StatementTransaction, int, error) {
+					return []model.StatementTransaction{}, 0, nil
+				}
+			}
+
+			// Wire up handler and router
+			h := New(ms)
+			mux := setupRouter(h)
+
+			// Send a fake HTTP request and capture the response
+			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			// Check HTTP status code
+			assert.Equal(t, tt.wantStatus, rec.Code)
+
+			// If we expect a success response, decode and compare the full body
+			if tt.wantResponse != nil {
+				var got model.StatementResponse
+				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
+				assert.Equal(t, *tt.wantResponse, got)
+			}
+
+			// If we expect an error response, decode and compare the error message
 			if tt.wantErrMsg != "" {
 				var got errorResponse
 				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
