@@ -8,7 +8,6 @@ import (
 
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/go-sql-driver/mysql"
-	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -174,7 +173,7 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 	return tx, err
 }
 
-func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error) {
+func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error) {
 	//being txn
 	dbTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -182,6 +181,35 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 	}
 
 	defer dbTx.Rollback()
+
+	//Check for idempotency
+	rows, err := dbTx.QueryContext(ctx,
+		"SELECT transaction_id, account_id, transfer_id, operation_type_id, amount, event_date from transactions where transfer_id = ?", transferID)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var existingTransactions []model.Transaction
+	for rows.Next() {
+		var t model.Transaction
+		if err := rows.Scan(&t.TransactionID, &t.AccountID, &t.TransferID, &t.OperationTypeID, &t.Amount, &t.EventDate); err != nil {
+			return nil, err
+		}
+		existingTransactions = append(existingTransactions, model.Transaction{
+			TransactionID:   t.TransactionID,
+			AccountID:       t.AccountID,
+			TransferID:      transferID,
+			OperationTypeID: t.OperationTypeID,
+			Amount:          t.Amount,
+			EventDate:       t.EventDate,
+		})
+	}
+	if len(existingTransactions) > 0 {
+		return existingTransactions, nil
+	}
 
 	var firstID, secondID int64
 	var tx1 model.Account
@@ -248,12 +276,11 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 	}
 
 	//create an entry in transaction table for from account
-	uuid := uuid.NewString()
 	now := time.Now()
 
 	fromResult, err := dbTx.ExecContext(ctx,
 		"INSERT INTO transactions (account_id, transfer_id, operation_type_id, amount, event_date) VALUES (?, ?, ?, ?, ?)",
-		fromAccountID, uuid, model.OperationTransferOut, amount.Neg(), now,
+		fromAccountID, transferID, model.OperationTransferOut, amount.Neg(), now,
 	)
 
 	if err != nil {
@@ -263,7 +290,7 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 	//create an entry in transaction table for to account
 	toResult, err := dbTx.ExecContext(ctx,
 		"INSERT INTO transactions (account_id, transfer_id, operation_type_id, amount, event_date) VALUES (?, ?, ?, ?, ?)",
-		toAccountID, uuid, model.OperationTransferIn, amount.Abs(), now,
+		toAccountID, transferID, model.OperationTransferIn, amount.Abs(), now,
 	)
 
 	if err != nil {
@@ -291,7 +318,7 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 	result = append(result, model.Transaction{
 		TransactionID:   fromID,
 		AccountID:       fromAccountID,
-		TransferID:      &uuid,
+		TransferID:      transferID,
 		OperationTypeID: model.OperationTransferOut,
 		Amount:          amount.Neg(),
 		EventDate:       now,
@@ -300,7 +327,7 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 	result = append(result, model.Transaction{
 		TransactionID:   toID,
 		AccountID:       toAccountID,
-		TransferID:      &uuid,
+		TransferID:      transferID,
 		OperationTypeID: model.OperationTransferIn,
 		Amount:          amount.Abs(),
 		EventDate:       now,

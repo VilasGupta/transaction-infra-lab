@@ -25,7 +25,7 @@ type Account struct {
 type Transaction struct {
 	TransactionID   int64           `json:"transaction_id"`
 	AccountID       int64           `json:"account_id"`
-	TransferID      *string         `json:"transfer_id,omitempty"`
+	TransferID      string          `json:"transfer_id"`
 	OperationTypeID int             `json:"operation_type_id"`
 	Amount          decimal.Decimal `json:"amount"`
 	EventDate       time.Time       `json:"event_date"`

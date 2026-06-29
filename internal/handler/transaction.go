@@ -80,12 +80,20 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 // @Accept json
 // @Produce json
 // @Param request body model.TransferRequest true "Transfer creation payload"
+// @Param Idempotency-Key header string true "Idempotency Key for the request"
 // @Success 201 {object} []model.Transaction
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /transfer [post]
 func (h *Handler) Transfer(w http.ResponseWriter, r *http.Request) {
+	//fetch request header
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		respondError(w, http.StatusBadRequest, "idempotency key is required")
+		return
+	}
+
 	// Decode and validate request body
 	var req model.TransferRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -132,7 +140,7 @@ func (h *Handler) Transfer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persist transaction with the signed amount
-	tx, err := h.store.Transfer(r.Context(), req.FromAccountID, req.ToAccountID, req.Amount)
+	tx, err := h.store.Transfer(r.Context(), req.FromAccountID, req.ToAccountID, req.Amount, idempotencyKey)
 	if err != nil {
 		if errors.Is(err, store.ErrInsufficientBalance) {
 			respondError(w, http.StatusUnprocessableEntity, "insufficient balance")

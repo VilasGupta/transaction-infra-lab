@@ -251,6 +251,11 @@ paths:
         required: true
         schema:
           $ref: '#/definitions/model.TransferRequest'
+      - description: Idempotency Key for the request
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
       produces:
       - application/json
       responses:

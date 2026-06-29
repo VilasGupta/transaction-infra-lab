@@ -249,6 +249,13 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/model.TransferRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Idempotency Key for the request",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
                     }
                 ],
                 "responses": {

@@ -21,7 +21,7 @@ type mockStore struct {
 	createAccountFn     func(ctx context.Context, docNum string) (model.Account, error)
 	getAccountFn        func(ctx context.Context, id int64) (model.Account, error)
 	createTransactionFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
-	transferFn          func(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error)
+	transferFn          func(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error)
 	accountStatementFn  func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
 }
 
@@ -41,8 +41,8 @@ func (m *mockStore) AccountStatement(ctx context.Context, accountID int64, limit
 	return m.accountStatementFn(ctx, accountID, limit, offset)
 }
 
-func (m *mockStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error) {
-	return m.transferFn(ctx, fromAccountID, toAccountID, amount)
+func (m *mockStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error) {
+	return m.transferFn(ctx, fromAccountID, toAccountID, amount, transferID)
 }
 func setupRouter(h *Handler) *http.ServeMux {
 	mux := http.NewServeMux()
@@ -130,6 +130,162 @@ func TestCreateAccount(t *testing.T) {
 				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
 				assert.Equal(t, *tt.wantAccount, got)
 			}
+
+			if tt.wantErrMsg != "" {
+				var got errorResponse
+				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
+				assert.Equal(t, tt.wantErrMsg, got.Message)
+				assert.Equal(t, tt.wantStatus, got.Code)
+			}
+		})
+	}
+}
+
+func TestTransfer(t *testing.T) {
+	uuid := "uuid_123"
+	now := time.Date(2026, 6, 26, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name           string
+		body           string
+		idempotencyKey string
+		getAccFn       func(ctx context.Context, id int64) (model.Account, error)
+		transferFn     func(ctx context.Context, fromID int64, toID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error)
+		wantStatus     int
+		wantErrMsg     string
+	}{
+		{
+			name:           "success",
+			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 100}`,
+			idempotencyKey: "uuid_123",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1}, nil
+			},
+			transferFn: func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
+				return []model.Transaction{
+					{TransactionID: 1, AccountID: 1, TransferID: uuid, OperationTypeID: 6, Amount: decimal.NewFromInt(-100), EventDate: now},
+					{TransactionID: 2, AccountID: 2, TransferID: uuid, OperationTypeID: 5, Amount: decimal.NewFromInt(100), EventDate: now},
+				}, nil
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:           "missing idempotency key",
+			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 100}`,
+			idempotencyKey: "",
+			wantStatus:     http.StatusBadRequest,
+			wantErrMsg:     "idempotency key is required",
+		},
+		{
+			name:           "invalid json",
+			body:           `{bad}`,
+			idempotencyKey: "uuid_456",
+			wantStatus:     http.StatusBadRequest,
+			wantErrMsg:     "invalid request body",
+		},
+		{
+			name:           "missing account ids",
+			body:           `{"amount": 100}`,
+			idempotencyKey: "uuid_456",
+			wantStatus:     http.StatusBadRequest,
+			wantErrMsg:     "account ids are required",
+		},
+		{
+			name:           "zero amount",
+			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 0}`,
+			idempotencyKey: "uuid_456",
+			wantStatus:     http.StatusBadRequest,
+			wantErrMsg:     "amount must be greater than zero",
+		},
+		{
+			name:           "same account",
+			body:           `{"from_account_id": 1, "to_account_id": 1, "amount": 100}`,
+			idempotencyKey: "uuid_456",
+			wantStatus:     http.StatusBadRequest,
+			wantErrMsg:     "cannot send to your own account",
+		},
+		{
+			name:           "from account not found",
+			body:           `{"from_account_id": 999, "to_account_id": 2, "amount": 100}`,
+			idempotencyKey: "uuid_456",
+			getAccFn: func(_ context.Context, id int64) (model.Account, error) {
+				if id == 999 {
+					return model.Account{}, store.ErrNotFound
+				}
+				return model.Account{AccountID: id}, nil
+			},
+			wantStatus: http.StatusNotFound,
+			wantErrMsg: "account not found",
+		},
+		{
+			name:           "to account not found",
+			body:           `{"from_account_id": 1, "to_account_id": 999, "amount": 100}`,
+			idempotencyKey: "uuid_456",
+			getAccFn: func(_ context.Context, id int64) (model.Account, error) {
+				if id == 999 {
+					return model.Account{}, store.ErrNotFound
+				}
+				return model.Account{AccountID: id}, nil
+			},
+			wantStatus: http.StatusNotFound,
+			wantErrMsg: "account not found",
+		},
+		{
+			name:           "insufficient balance",
+			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 10000}`,
+			idempotencyKey: "uuid_456",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1}, nil
+			},
+			transferFn: func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
+				return nil, store.ErrInsufficientBalance
+			},
+			wantStatus: http.StatusUnprocessableEntity,
+			wantErrMsg: "insufficient balance",
+		},
+		{
+			name:           "store transfer error",
+			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 100}`,
+			idempotencyKey: "uuid_456",
+			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
+				return model.Account{AccountID: 1}, nil
+			},
+			transferFn: func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
+				return nil, assert.AnError
+			},
+			wantStatus: http.StatusInternalServerError,
+			wantErrMsg: "failed to create transfer",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ms := &mockStore{
+				getAccountFn: tt.getAccFn,
+				transferFn:   tt.transferFn,
+			}
+			if ms.getAccountFn == nil {
+				ms.getAccountFn = func(_ context.Context, _ int64) (model.Account, error) {
+					return model.Account{}, nil
+				}
+			}
+			if ms.transferFn == nil {
+				ms.transferFn = func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
+					return nil, nil
+				}
+			}
+
+			h := New(ms)
+			mux := setupRouter(h)
+
+			req := httptest.NewRequest(http.MethodPost, "/transfer", bytes.NewBufferString(tt.body))
+			if tt.idempotencyKey != "" {
+				req.Header.Set("Idempotency-Key", tt.idempotencyKey)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
 
 			if tt.wantErrMsg != "" {
 				var got errorResponse

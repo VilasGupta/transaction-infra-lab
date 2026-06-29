@@ -18,7 +18,7 @@ var (
 type Store interface {
 	CreateAccount(ctx context.Context, documentNumber string) (model.Account, error)
 	GetAccount(ctx context.Context, id int64) (model.Account, error)
-	Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal) ([]model.Transaction, error)
+	Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error)
 	CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error)
 	AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
 }
