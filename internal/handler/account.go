@@ -3,8 +3,12 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/VilasGupta/transaction-infra-lab/internal/store"
@@ -13,11 +17,12 @@ import (
 // Handler holds dependencies for HTTP handlers.
 type Handler struct {
 	store store.Store
+	cache *redis.Client
 }
 
-// New creates a Handler with the given store.
-func New(s store.Store) *Handler {
-	return &Handler{store: s}
+// New creates a Handler with the given store and optional Redis cache.
+func New(s store.Store, cache *redis.Client) *Handler {
+	return &Handler{store: s, cache: cache}
 }
 
 // CreateAccount creates a new account.
@@ -79,7 +84,20 @@ func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch account from store
+	// Check cache first
+	if h.cache != nil {
+		key := fmt.Sprintf("account:%d", id)
+		cached, err := h.cache.Get(r.Context(), key).Result()
+		if err == nil {
+			var account model.Account
+			if jsonErr := json.Unmarshal([]byte(cached), &account); jsonErr == nil {
+				respondJSON(w, http.StatusOK, account)
+				return
+			}
+		}
+	}
+
+	// Cache miss — fetch from store
 	account, err := h.store.GetAccount(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -88,6 +106,15 @@ func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		respondError(w, http.StatusInternalServerError, "internal server error")
 		return
+	}
+
+	// Store in cache
+	if h.cache != nil {
+		key := fmt.Sprintf("account:%d", id)
+		data, err := json.Marshal(account)
+		if err == nil {
+			h.cache.Set(r.Context(), key, data, 5*time.Minute)
+		}
 	}
 
 	respondJSON(w, http.StatusOK, account)

@@ -116,7 +116,7 @@ func TestCreateAccount(t *testing.T) {
 				}
 			}
 
-			h := New(ms)
+			h := New(ms, nil)
 			mux := setupRouter(h)
 
 			req := httptest.NewRequest(http.MethodPost, "/accounts", bytes.NewBufferString(tt.body))
@@ -275,7 +275,7 @@ func TestTransfer(t *testing.T) {
 				}
 			}
 
-			h := New(ms)
+			h := New(ms, nil)
 			mux := setupRouter(h)
 
 			req := httptest.NewRequest(http.MethodPost, "/transfer", bytes.NewBufferString(tt.body))
@@ -352,7 +352,7 @@ func TestGetAccount(t *testing.T) {
 				}
 			}
 
-			h := New(ms)
+			h := New(ms, nil)
 			mux := setupRouter(h)
 
 			req := httptest.NewRequest(http.MethodGet, "/accounts/"+tt.accountID, nil)
@@ -515,7 +515,7 @@ func TestGetAccountStatement(t *testing.T) {
 			}
 
 			// Wire up handler and router
-			h := New(ms)
+			h := New(ms, nil)
 			mux := setupRouter(h)
 
 			// Send a fake HTTP request and capture the response
@@ -696,7 +696,7 @@ func TestCreateTransaction(t *testing.T) {
 				}
 			}
 
-			h := New(ms)
+			h := New(ms, nil)
 			mux := setupRouter(h)
 
 			req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(tt.body))

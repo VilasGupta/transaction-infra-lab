@@ -12,6 +12,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	_ "github.com/VilasGupta/transaction-infra-lab/docs"
@@ -53,9 +54,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Connect to Redis
+	rdb := redis.NewClient(&redis.Options{
+		Addr: fmt.Sprintf("%s:%s", cfg.redisHost, cfg.redisPort),
+	})
+	defer rdb.Close()
+
 	// Wire up store and handlers
 	s := store.NewMySQLStore(db)
-	h := handler.New(s)
+	h := handler.New(s, rdb)
 
 	// Register routes
 	mux := http.NewServeMux()
@@ -110,6 +117,8 @@ type config struct {
 	dbUser     string
 	dbPass     string
 	dbName     string
+	redisHost  string
+	redisPort  string
 	serverPort string
 }
 
@@ -121,6 +130,8 @@ func loadConfig() config {
 		dbUser:     envOrDefault("DB_USER", "root"),
 		dbPass:     envOrDefault("DB_PASSWORD", ""),
 		dbName:     envOrDefault("DB_NAME", "transactions"),
+		redisHost:  envOrDefault("REDIS_HOST", "localhost"),
+		redisPort:  envOrDefault("REDIS_PORT", "6379"),
 		serverPort: envOrDefault("SERVER_PORT", "8080"),
 	}
 }
