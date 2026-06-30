@@ -54,6 +54,11 @@ func (m *mockStore) AccountStatement(ctx context.Context, accountID int64, limit
 func (m *mockStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error) {
 	return m.transferFn(ctx, fromAccountID, toAccountID, amount, transferID)
 }
+
+// PurgeDeletedAccounts is not exercised by any handler; it exists only to satisfy store.Store.
+func (m *mockStore) PurgeDeletedAccounts(ctx context.Context) (int64, error) {
+	return 0, nil
+}
 func setupRouter(h *Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /accounts", h.CreateAccount)

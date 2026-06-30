@@ -111,6 +111,20 @@ func (s *MySQLStore) PatchAccount(ctx context.Context, id int64, documentNumber 
 	return s.GetAccount(ctx, id)
 }
 
+// PurgeDeletedAccounts hard-deletes soft-deleted accounts that have no transaction history.
+// Accounts with transactions are left alone since the FOREIGN KEY would reject the delete anyway.
+func (s *MySQLStore) PurgeDeletedAccounts(ctx context.Context) (int64, error) {
+	result, err := s.db.ExecContext(ctx,
+		`DELETE a FROM accounts a
+		 LEFT JOIN transactions t ON t.account_id = a.account_id
+		 WHERE a.status = ? AND t.transaction_id IS NULL`,
+		model.AccountStatusInactive)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error) {
 	var total int
 	err := s.db.QueryRowContext(ctx,

@@ -57,6 +57,10 @@ func main() {
 	s := store.NewMySQLStore(db)
 	h := handler.New(s)
 
+	// Start background cron jobs; cancelled on graceful shutdown below
+	jobsCtx, cancelJobs := context.WithCancel(context.Background())
+	go runPurgeDeletedAccountsJob(jobsCtx, s, 1*time.Hour)
+
 	// Register routes
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +97,9 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+
+	// Stop background jobs before shutting down the server
+	cancelJobs()
 
 	// Graceful shutdown: allow in-flight requests up to 15s to complete
 	slog.Info("shutting down server")
@@ -160,4 +167,27 @@ func openDB(dsn string) (*sql.DB, error) {
 
 	db.Close()
 	return nil, fmt.Errorf("database not reachable after 10 attempts: %w", err)
+}
+
+// runPurgeDeletedAccountsJob periodically removes soft-deleted accounts that have no
+// transaction history. It runs until ctx is cancelled (on graceful shutdown).
+func runPurgeDeletedAccountsJob(ctx context.Context, s store.Store, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n, err := s.PurgeDeletedAccounts(ctx)
+			if err != nil {
+				slog.Error("purge deleted accounts job failed", "error", err)
+				continue
+			}
+			if n > 0 {
+				slog.Info("purged deleted accounts", "count", n)
+			}
+		}
+	}
 }
