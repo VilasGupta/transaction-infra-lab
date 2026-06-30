@@ -4,21 +4,49 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
-	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/shopspring/decimal"
+
+	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 )
 
 // MySQLStore implements Store using a MySQL database.
 type MySQLStore struct {
-	db *sql.DB
+	db    *sql.DB
+	redis *redis.Client
 }
 
 // NewMySQLStore returns a new MySQLStore backed by the given connection pool.
-func NewMySQLStore(db *sql.DB) *MySQLStore {
-	return &MySQLStore{db: db}
+// redis may be nil, in which case distributed locking is skipped.
+func NewMySQLStore(db *sql.DB, redis *redis.Client) *MySQLStore {
+	return &MySQLStore{db: db, redis: redis}
+}
+
+// acquireLock tries to acquire a distributed lock on key using Redis SETNX.
+// Returns a release function and whether the lock was acquired.
+func (s *MySQLStore) acquireLock(ctx context.Context, key string, ttl time.Duration) (release func(), acquired bool, err error) {
+	if s.redis == nil {
+		return func() {}, true, nil
+	}
+
+	token := uuid.NewString()
+	ok, err := s.redis.SetNX(ctx, key, token, ttl).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		return nil, false, nil
+	}
+
+	release = func() {
+		s.redis.Del(ctx, key)
+	}
+	return release, true, nil
 }
 
 // CreateAccount inserts a new account. Returns the existing account with ErrDuplicate if the document number is already taken.
@@ -174,6 +202,34 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 }
 
 func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	// Distributed lock — always lock the lower account ID first to avoid
+	// deadlocking with a concurrent transfer going the other direction.
+	firstLockID, secondLockID := fromAccountID, toAccountID
+	if fromAccountID > toAccountID {
+		firstLockID, secondLockID = toAccountID, fromAccountID
+	}
+
+	releaseFirst, acquired, err := s.acquireLock(ctx, fmt.Sprintf("lock:account:%d", firstLockID), 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if !acquired {
+		return nil, fmt.Errorf("could not acquire lock for account %d: %w", firstLockID, ErrLockNotAcquired)
+	}
+	defer releaseFirst()
+
+	releaseSecond, acquired, err := s.acquireLock(ctx, fmt.Sprintf("lock:account:%d", secondLockID), 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if !acquired {
+		return nil, fmt.Errorf("could not acquire lock for account %d: %w", secondLockID, ErrLockNotAcquired)
+	}
+	defer releaseSecond()
+
 	//being txn
 	dbTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -181,35 +237,6 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 	}
 
 	defer dbTx.Rollback()
-
-	//Check for idempotency
-	rows, err := dbTx.QueryContext(ctx,
-		"SELECT transaction_id, account_id, transfer_id, operation_type_id, amount, event_date from transactions where transfer_id = ?", transferID)
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer rows.Close()
-
-	var existingTransactions []model.Transaction
-	for rows.Next() {
-		var t model.Transaction
-		if err := rows.Scan(&t.TransactionID, &t.AccountID, &t.TransferID, &t.OperationTypeID, &t.Amount, &t.EventDate); err != nil {
-			return nil, err
-		}
-		existingTransactions = append(existingTransactions, model.Transaction{
-			TransactionID:   t.TransactionID,
-			AccountID:       t.AccountID,
-			TransferID:      transferID,
-			OperationTypeID: t.OperationTypeID,
-			Amount:          t.Amount,
-			EventDate:       t.EventDate,
-		})
-	}
-	if len(existingTransactions) > 0 {
-		return existingTransactions, nil
-	}
 
 	var firstID, secondID int64
 	var tx1 model.Account
@@ -238,6 +265,36 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 
 	if err != nil {
 		return nil, err
+	}
+
+	//Check for idempotency
+	rows, err := dbTx.QueryContext(ctx,
+		"SELECT transaction_id, account_id, transfer_id, operation_type_id, amount, event_date from transactions where transfer_id = ?", transferID)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var existingTransactions []model.Transaction
+	for rows.Next() {
+		var t model.Transaction
+		if err := rows.Scan(&t.TransactionID, &t.AccountID, &t.TransferID, &t.OperationTypeID, &t.Amount, &t.EventDate); err != nil {
+			return nil, err
+		}
+		existingTransactions = append(existingTransactions, model.Transaction{
+			TransactionID:   t.TransactionID,
+			AccountID:       t.AccountID,
+			TransferID:      transferID,
+			OperationTypeID: t.OperationTypeID,
+			Amount:          t.Amount,
+			EventDate:       t.EventDate,
+		})
+	}
+
+	if len(existingTransactions) > 0 {
+		return existingTransactions, nil
 	}
 
 	//validate from account balance

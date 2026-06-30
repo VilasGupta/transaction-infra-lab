@@ -61,7 +61,7 @@ func main() {
 	defer rdb.Close()
 
 	// Wire up store and handlers
-	s := store.NewMySQLStore(db)
+	s := store.NewMySQLStore(db, rdb)
 	h := handler.New(s, rdb)
 
 	// Register routes

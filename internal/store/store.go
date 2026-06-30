@@ -12,6 +12,7 @@ var (
 	ErrNotFound            = errors.New("not found")
 	ErrDuplicate           = errors.New("duplicate")
 	ErrInsufficientBalance = errors.New("insufficient balance")
+	ErrLockNotAcquired     = errors.New("could not acquire lock, another operation is in progress")
 )
 
 // Store defines the persistence operations for accounts and transactions.
