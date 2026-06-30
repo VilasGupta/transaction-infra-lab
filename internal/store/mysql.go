@@ -182,35 +182,6 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 
 	defer dbTx.Rollback()
 
-	//Check for idempotency
-	rows, err := dbTx.QueryContext(ctx,
-		"SELECT transaction_id, account_id, transfer_id, operation_type_id, amount, event_date from transactions where transfer_id = ?", transferID)
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer rows.Close()
-
-	var existingTransactions []model.Transaction
-	for rows.Next() {
-		var t model.Transaction
-		if err := rows.Scan(&t.TransactionID, &t.AccountID, &t.TransferID, &t.OperationTypeID, &t.Amount, &t.EventDate); err != nil {
-			return nil, err
-		}
-		existingTransactions = append(existingTransactions, model.Transaction{
-			TransactionID:   t.TransactionID,
-			AccountID:       t.AccountID,
-			TransferID:      transferID,
-			OperationTypeID: t.OperationTypeID,
-			Amount:          t.Amount,
-			EventDate:       t.EventDate,
-		})
-	}
-	if len(existingTransactions) > 0 {
-		return existingTransactions, nil
-	}
-
 	var firstID, secondID int64
 	var tx1 model.Account
 	var tx2 model.Account
@@ -238,6 +209,37 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 
 	if err != nil {
 		return nil, err
+	}
+
+	//check for idempotency - safe here because both accounts are locked,
+	//so a concurrent request for the same transfer_id has either already
+	//committed (and is now visible) or is blocked waiting on these locks
+	rows, err := dbTx.QueryContext(ctx,
+		"SELECT transaction_id, account_id, transfer_id, operation_type_id, amount, event_date from transactions where transfer_id = ?", transferID)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var existingTransactions []model.Transaction
+	for rows.Next() {
+		var t model.Transaction
+		if err := rows.Scan(&t.TransactionID, &t.AccountID, &t.TransferID, &t.OperationTypeID, &t.Amount, &t.EventDate); err != nil {
+			return nil, err
+		}
+		existingTransactions = append(existingTransactions, model.Transaction{
+			TransactionID:   t.TransactionID,
+			AccountID:       t.AccountID,
+			TransferID:      transferID,
+			OperationTypeID: t.OperationTypeID,
+			Amount:          t.Amount,
+			EventDate:       t.EventDate,
+		})
+	}
+	if len(existingTransactions) > 0 {
+		return existingTransactions, nil
 	}
 
 	//validate from account balance
