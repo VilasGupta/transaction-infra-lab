@@ -1,4 +1,4 @@
-package handler
+﻿package handler
 
 import (
 	"bytes"
@@ -20,6 +20,8 @@ import (
 type mockStore struct {
 	createAccountFn     func(ctx context.Context, docNum string) (model.Account, error)
 	getAccountFn        func(ctx context.Context, id int64) (model.Account, error)
+	deleteAccountFn     func(ctx context.Context, id int64) error
+	patchAccountFn      func(ctx context.Context, id int64, documentNumber string) (model.Account, error)
 	createTransactionFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
 	transferFn          func(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error)
 	accountStatementFn  func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
@@ -31,6 +33,14 @@ func (m *mockStore) CreateAccount(ctx context.Context, docNum string) (model.Acc
 
 func (m *mockStore) GetAccount(ctx context.Context, id int64) (model.Account, error) {
 	return m.getAccountFn(ctx, id)
+}
+
+func (m *mockStore) DeleteAccount(ctx context.Context, id int64) error {
+	return m.deleteAccountFn(ctx, id)
+}
+
+func (m *mockStore) PatchAccount(ctx context.Context, id int64, documentNumber string) (model.Account, error) {
+	return m.patchAccountFn(ctx, id, documentNumber)
 }
 
 func (m *mockStore) CreateTransaction(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error) {
@@ -48,6 +58,8 @@ func setupRouter(h *Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /accounts", h.CreateAccount)
 	mux.HandleFunc("GET /accounts/{accountId}", h.GetAccount)
+	mux.HandleFunc("DELETE /accounts/{accountId}", h.DeleteAccount)
+	mux.HandleFunc("PATCH /accounts/{accountId}", h.PatchAccount)
 	mux.HandleFunc("POST /transactions", h.CreateTransaction)
 	mux.HandleFunc("GET /accounts/{accountId}/statement", h.AccountStatement)
 	mux.HandleFunc("POST /transfer", h.Transfer)
@@ -159,7 +171,7 @@ func TestTransfer(t *testing.T) {
 			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 100}`,
 			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			transferFn: func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
 				return []model.Transaction{
@@ -212,7 +224,7 @@ func TestTransfer(t *testing.T) {
 				if id == 999 {
 					return model.Account{}, store.ErrNotFound
 				}
-				return model.Account{AccountID: id}, nil
+				return model.Account{AccountID: id, Status: model.AccountStatusActive}, nil
 			},
 			wantStatus: http.StatusNotFound,
 			wantErrMsg: "account not found",
@@ -225,7 +237,7 @@ func TestTransfer(t *testing.T) {
 				if id == 999 {
 					return model.Account{}, store.ErrNotFound
 				}
-				return model.Account{AccountID: id}, nil
+				return model.Account{AccountID: id, Status: model.AccountStatusActive}, nil
 			},
 			wantStatus: http.StatusNotFound,
 			wantErrMsg: "account not found",
@@ -235,7 +247,7 @@ func TestTransfer(t *testing.T) {
 			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 10000}`,
 			idempotencyKey: "uuid_456",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			transferFn: func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
 				return nil, store.ErrInsufficientBalance
@@ -248,7 +260,7 @@ func TestTransfer(t *testing.T) {
 			body:           `{"from_account_id": 1, "to_account_id": 2, "amount": 100}`,
 			idempotencyKey: "uuid_456",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			transferFn: func(_ context.Context, _ int64, _ int64, _ decimal.Decimal, _ string) ([]model.Transaction, error) {
 				return nil, assert.AnError
@@ -266,7 +278,7 @@ func TestTransfer(t *testing.T) {
 			}
 			if ms.getAccountFn == nil {
 				ms.getAccountFn = func(_ context.Context, _ int64) (model.Account, error) {
-					return model.Account{}, nil
+					return model.Account{Status: model.AccountStatusActive}, nil
 				}
 			}
 			if ms.transferFn == nil {
@@ -559,7 +571,7 @@ func TestCreateTransaction(t *testing.T) {
 			name: "credit voucher stores positive amount",
 			body: `{"account_id": 1, "operation_type_id": 4, "amount": 123.45}`,
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
 				return model.Transaction{
@@ -574,7 +586,7 @@ func TestCreateTransaction(t *testing.T) {
 			name: "normal purchase stores negative amount",
 			body: `{"account_id": 1, "operation_type_id": 1, "amount": 50.0}`,
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
 				return model.Transaction{
@@ -589,7 +601,7 @@ func TestCreateTransaction(t *testing.T) {
 			name: "purchase with installments stores negative amount",
 			body: `{"account_id": 1, "operation_type_id": 2, "amount": 23.5}`,
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
 				return model.Transaction{
@@ -604,7 +616,7 @@ func TestCreateTransaction(t *testing.T) {
 			name: "withdrawal stores negative amount",
 			body: `{"account_id": 1, "operation_type_id": 3, "amount": 18.7}`,
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
 				return model.Transaction{
@@ -658,7 +670,7 @@ func TestCreateTransaction(t *testing.T) {
 			name: "store create transaction error",
 			body: `{"account_id": 1, "operation_type_id": 1, "amount": 10}`,
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal) (model.Transaction, error) {
 				return model.Transaction{}, assert.AnError
@@ -670,7 +682,7 @@ func TestCreateTransaction(t *testing.T) {
 			name: "insufficient balance",
 			body: `{"account_id":1, "operation_type_id":1, "amount":1000}`,
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
-				return model.Account{AccountID: 1}, nil
+				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
 			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal) (model.Transaction, error) {
 				return model.Transaction{}, store.ErrInsufficientBalance
@@ -709,6 +721,194 @@ func TestCreateTransaction(t *testing.T) {
 				var got model.Transaction
 				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
 				assert.True(t, tt.wantAmount.Equal(got.Amount), "expected amount %s, got %s", tt.wantAmount, got.Amount)
+			}
+
+			if tt.wantErrMsg != "" {
+				var got errorResponse
+				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
+				assert.Equal(t, tt.wantErrMsg, got.Message)
+				assert.Equal(t, tt.wantStatus, got.Code)
+			}
+		})
+	}
+}
+
+func TestDeleteAccount(t *testing.T) {
+	tests := []struct {
+		name       string
+		accountID  string
+		mockFn     func(ctx context.Context, id int64) error
+		wantStatus int
+		wantErrMsg string
+	}{
+		{
+			name:      "success",
+			accountID: "1",
+			mockFn: func(_ context.Context, _ int64) error {
+				return nil
+			},
+			wantStatus: http.StatusNoContent,
+		},
+		{
+			name:      "not found",
+			accountID: "999",
+			mockFn: func(_ context.Context, _ int64) error {
+				return store.ErrNotFound
+			},
+			wantStatus: http.StatusNotFound,
+			wantErrMsg: "account not found",
+		},
+		{
+			name:       "invalid id",
+			accountID:  "abc",
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "invalid account id",
+		},
+		{
+			name:      "store error",
+			accountID: "1",
+			mockFn: func(_ context.Context, _ int64) error {
+				return assert.AnError
+			},
+			wantStatus: http.StatusInternalServerError,
+			wantErrMsg: "failed to delete account",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ms := &mockStore{
+				deleteAccountFn: tt.mockFn,
+			}
+			if ms.deleteAccountFn == nil {
+				ms.deleteAccountFn = func(_ context.Context, _ int64) error {
+					return nil
+				}
+			}
+
+			h := New(ms)
+			mux := setupRouter(h)
+
+			req := httptest.NewRequest(http.MethodDelete, "/accounts/"+tt.accountID, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+
+			if tt.wantErrMsg != "" {
+				var got errorResponse
+				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
+				assert.Equal(t, tt.wantErrMsg, got.Message)
+				assert.Equal(t, tt.wantStatus, got.Code)
+			}
+		})
+	}
+}
+
+func TestPatchAccount(t *testing.T) {
+	tests := []struct {
+		name        string
+		accountID   string
+		body        string
+		mockFn      func(ctx context.Context, id int64, documentNumber string) (model.Account, error)
+		wantStatus  int
+		wantAccount *model.Account
+		wantErrMsg  string
+	}{
+		{
+			name:      "success",
+			accountID: "1",
+			body:      `{"document_number": "98765432100"}`,
+			mockFn: func(_ context.Context, id int64, documentNumber string) (model.Account, error) {
+				return model.Account{AccountID: id, DocumentNumber: documentNumber, Status: model.AccountStatusActive}, nil
+			},
+			wantStatus:  http.StatusOK,
+			wantAccount: &model.Account{AccountID: 1, DocumentNumber: "98765432100", Balance: decimal.NewFromInt(0), Status: model.AccountStatusActive},
+		},
+		{
+			name:       "invalid id",
+			accountID:  "abc",
+			body:       `{"document_number": "98765432100"}`,
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "invalid account id",
+		},
+		{
+			name:       "invalid json",
+			accountID:  "1",
+			body:       `{bad}`,
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "invalid request body",
+		},
+		{
+			name:       "missing document_number",
+			accountID:  "1",
+			body:       `{}`,
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "document_number is required",
+		},
+		{
+			name:       "empty document_number",
+			accountID:  "1",
+			body:       `{"document_number": ""}`,
+			wantStatus: http.StatusBadRequest,
+			wantErrMsg: "document_number is required",
+		},
+		{
+			name:      "not found",
+			accountID: "999",
+			body:      `{"document_number": "98765432100"}`,
+			mockFn: func(_ context.Context, _ int64, _ string) (model.Account, error) {
+				return model.Account{}, store.ErrNotFound
+			},
+			wantStatus: http.StatusNotFound,
+			wantErrMsg: "account not found",
+		},
+		{
+			name:      "duplicate document_number",
+			accountID: "1",
+			body:      `{"document_number": "98765432100"}`,
+			mockFn: func(_ context.Context, _ int64, _ string) (model.Account, error) {
+				return model.Account{}, store.ErrDuplicate
+			},
+			wantStatus: http.StatusConflict,
+			wantErrMsg: "document_number already in use",
+		},
+		{
+			name:      "store error",
+			accountID: "1",
+			body:      `{"document_number": "98765432100"}`,
+			mockFn: func(_ context.Context, _ int64, _ string) (model.Account, error) {
+				return model.Account{}, assert.AnError
+			},
+			wantStatus: http.StatusInternalServerError,
+			wantErrMsg: "failed to update account",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ms := &mockStore{
+				patchAccountFn: tt.mockFn,
+			}
+			if ms.patchAccountFn == nil {
+				ms.patchAccountFn = func(_ context.Context, _ int64, _ string) (model.Account, error) {
+					return model.Account{}, nil
+				}
+			}
+
+			h := New(ms)
+			mux := setupRouter(h)
+
+			req := httptest.NewRequest(http.MethodPatch, "/accounts/"+tt.accountID, bytes.NewBufferString(tt.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+
+			if tt.wantAccount != nil {
+				var got model.Account
+				require.NoError(t, json.NewDecoder(rec.Body).Decode(&got))
+				assert.Equal(t, *tt.wantAccount, got)
 			}
 
 			if tt.wantErrMsg != "" {

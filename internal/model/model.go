@@ -16,10 +16,16 @@ const (
 	OperationTransferOut         = 6
 )
 
+const (
+	AccountStatusInactive = 0
+	AccountStatusActive   = 1
+)
+
 type Account struct {
 	AccountID      int64           `json:"account_id"`
 	DocumentNumber string          `json:"document_number"`
 	Balance        decimal.Decimal `json:"balance"`
+	Status         int             `json:"status"`
 }
 
 type Transaction struct {
@@ -54,6 +60,10 @@ type Pagination struct {
 
 type CreateAccountRequest struct {
 	DocumentNumber string `json:"document_number"`
+}
+
+type PatchAccountRequest struct {
+	DocumentNumber *string `json:"document_number"`
 }
 
 type CreateTransactionRequest struct {

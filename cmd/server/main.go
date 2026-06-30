@@ -66,6 +66,8 @@ func main() {
 	mux.Handle("GET /swagger/", httpSwagger.WrapHandler)
 	mux.HandleFunc("POST /accounts", h.CreateAccount)
 	mux.HandleFunc("GET /accounts/{accountId}", h.GetAccount)
+	mux.HandleFunc("DELETE /accounts/{accountId}", h.DeleteAccount)
+	mux.HandleFunc("PATCH /accounts/{accountId}", h.PatchAccount)
 	mux.HandleFunc("GET /accounts/{accountId}/statement", h.AccountStatement)
 	mux.HandleFunc("POST /transactions", h.CreateTransaction)
 	mux.HandleFunc("POST /transfer", h.Transfer)

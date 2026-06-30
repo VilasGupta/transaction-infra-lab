@@ -49,13 +49,18 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the account exists before creating the transaction
-	_, err = h.store.GetAccount(r.Context(), req.AccountID)
+	account, err := h.store.GetAccount(r.Context(), req.AccountID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "account not found")
 			return
 		}
 		respondError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	if account.Status == model.AccountStatusInactive {
+		respondError(w, http.StatusConflict, "account is deleted")
 		return
 	}
 
@@ -113,7 +118,7 @@ func (h *Handler) Transfer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the account exist before creating the transaction
-	_, err := h.store.GetAccount(r.Context(), req.FromAccountID)
+	fromAccount, err := h.store.GetAccount(r.Context(), req.FromAccountID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "account not found")
@@ -123,14 +128,24 @@ func (h *Handler) Transfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if fromAccount.Status == model.AccountStatusInactive {
+		respondError(w, http.StatusConflict, "account is deleted")
+		return
+	}
+
 	// Verify the account exist before creating the transaction
-	_, err = h.store.GetAccount(r.Context(), req.ToAccountID)
+	toAccount, err := h.store.GetAccount(r.Context(), req.ToAccountID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "account not found")
 			return
 		}
 		respondError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	if toAccount.Status == model.AccountStatusInactive {
+		respondError(w, http.StatusConflict, "account is deleted")
 		return
 	}
 

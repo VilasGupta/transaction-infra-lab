@@ -93,6 +93,86 @@ func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, account)
 }
 
+// DeleteAccount soft-deletes an account by ID.
+// @Summary Delete account
+// @Description Soft-delete an account by ID (marks it inactive; does not remove transaction history)
+// @Tags accounts
+// @Param accountId path int true "Account ID"
+// @Success 204 "Account deleted"
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /accounts/{accountId} [delete]
+func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("accountId")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "invalid account id")
+		return
+	}
+
+	if err := h.store.DeleteAccount(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(w, http.StatusNotFound, "account not found")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "failed to delete account")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// PatchAccount updates an account's document number.
+// @Summary Update account
+// @Description Update an account's document number
+// @Tags accounts
+// @Accept json
+// @Produce json
+// @Param accountId path int true "Account ID"
+// @Param request body model.PatchAccountRequest true "Account update payload"
+// @Success 200 {object} model.Account
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 409 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /accounts/{accountId} [patch]
+func (h *Handler) PatchAccount(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("accountId")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "invalid account id")
+		return
+	}
+
+	var req model.PatchAccountRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	if req.DocumentNumber == nil || *req.DocumentNumber == "" {
+		respondError(w, http.StatusBadRequest, "document_number is required")
+		return
+	}
+
+	account, err := h.store.PatchAccount(r.Context(), id, *req.DocumentNumber)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(w, http.StatusNotFound, "account not found")
+			return
+		}
+		if errors.Is(err, store.ErrDuplicate) {
+			respondError(w, http.StatusConflict, "document_number already in use")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "failed to update account")
+		return
+	}
+
+	respondJSON(w, http.StatusOK, account)
+}
+
 // AccountStatement retrieves an account statement by ID.
 // @Summary Get account statement
 // @Description Retrieve account statement by account ID

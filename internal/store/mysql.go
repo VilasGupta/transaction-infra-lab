@@ -64,14 +64,51 @@ func isDuplicateKey(err error) bool {
 func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, error) {
 	var account model.Account
 	err := s.db.QueryRowContext(ctx,
-		"SELECT account_id, document_number, balance FROM accounts WHERE account_id = ?", id,
-	).Scan(&account.AccountID, &account.DocumentNumber, &account.Balance)
+		"SELECT account_id, document_number, balance, status FROM accounts WHERE account_id = ?", id,
+	).Scan(&account.AccountID, &account.DocumentNumber, &account.Balance, &account.Status)
 
 	// Map sql.ErrNoRows to our sentinel so the handler can return 404
 	if err == sql.ErrNoRows {
 		return model.Account{}, ErrNotFound
 	}
 	return account, err
+}
+
+// DeleteAccount soft-deletes an account by setting status to inactive. Returns ErrNotFound if it doesn't exist.
+func (s *MySQLStore) DeleteAccount(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx,
+		"UPDATE accounts SET status = ? WHERE account_id = ?", model.AccountStatusInactive, id)
+	if err != nil {
+		return err
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// PatchAccount updates an account's document number. Returns ErrNotFound if it doesn't exist,
+// ErrDuplicate if the document number is already taken by another account.
+func (s *MySQLStore) PatchAccount(ctx context.Context, id int64, documentNumber string) (model.Account, error) {
+	if _, err := s.GetAccount(ctx, id); err != nil {
+		return model.Account{}, err
+	}
+
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE accounts SET document_number = ? WHERE account_id = ?", documentNumber, id)
+	if err != nil {
+		if isDuplicateKey(err) {
+			return model.Account{}, ErrDuplicate
+		}
+		return model.Account{}, err
+	}
+
+	return s.GetAccount(ctx, id)
 }
 
 func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error) {
