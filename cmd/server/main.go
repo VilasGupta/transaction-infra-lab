@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	_ "github.com/VilasGupta/transaction-infra-lab/docs"
@@ -57,6 +59,9 @@ func main() {
 	s := store.NewMySQLStore(db)
 	h := handler.New(s)
 
+	// Set up metrics against the default registry; panics on duplicate metric name (programming error)
+	metrics := middleware.NewMetrics(prometheus.DefaultRegisterer)
+
 	// Start background cron jobs; cancelled on graceful shutdown below
 	jobsCtx, cancelJobs := context.WithCancel(context.Background())
 	go runPurgeDeletedAccountsJob(jobsCtx, s, 1*time.Hour)
@@ -67,6 +72,8 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}`))
 	})
+	// Serve metrics from the same registry we registered against
+	mux.Handle("GET /metrics", promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}))
 	mux.Handle("GET /swagger/", httpSwagger.WrapHandler)
 	mux.HandleFunc("POST /accounts", h.CreateAccount)
 	mux.HandleFunc("GET /accounts/{accountId}", h.GetAccount)
@@ -78,7 +85,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.serverPort,
-		Handler:      middleware.Logging(logger)(mux),
+		Handler:      middleware.Logging(logger)(metrics.Handler()(mux)),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -126,7 +133,7 @@ type config struct {
 func loadConfig() config {
 	return config{
 		dbHost:     envOrDefault("DB_HOST", "localhost"),
-		dbPort:     envOrDefault("DB_PORT", "3306"),
+		dbPort:     envOrDefault("DB_PORT", "3308"),
 		dbUser:     envOrDefault("DB_USER", "root"),
 		dbPass:     envOrDefault("DB_PASSWORD", ""),
 		dbName:     envOrDefault("DB_NAME", "transactions"),
