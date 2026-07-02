@@ -1,13 +1,14 @@
 package handler
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/VilasGupta/transaction-infra-lab/internal/store"
-	"github.com/shopspring/decimal"
 )
 
 // CreateTransaction creates a new transaction.
@@ -21,61 +22,56 @@ import (
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /transactions [post]
-func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
-	// Decode and validate request body
+// @Router /api/v1/transactions [post]
+func (h *Handler) CreateTransaction(c *gin.Context) {
 	var req model.CreateTransactionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidBody, "invalid request body")
 		return
 	}
 
 	if req.AccountID <= 0 {
-		respondError(w, http.StatusBadRequest, "account_id is required")
+		respondError(c, http.StatusBadRequest, CodeAccountIDRequired, "account_id is required")
 		return
 	}
 
-	// Client always sends a positive amount; reject zero or negative
 	if req.Amount.LessThanOrEqual(decimal.Zero) {
-		respondError(w, http.StatusBadRequest, "amount must be greater than zero")
+		respondError(c, http.StatusBadRequest, CodeAmountInvalid, "amount must be greater than zero")
 		return
 	}
 
-	// Apply the correct sign based on operation type (negative for purchases/withdrawals, positive for credit vouchers)
 	signedAmount, err := model.ApplySign(req.OperationTypeID, req.Amount)
 	if err != nil {
-		respondError(w, http.StatusBadRequest, "invalid operation_type_id")
+		respondError(c, http.StatusBadRequest, CodeInvalidOperationType, "invalid operation_type_id")
 		return
 	}
 
-	// Verify the account exists before creating the transaction
-	account, err := h.store.GetAccount(r.Context(), req.AccountID)
+	account, err := h.store.GetAccount(c.Request.Context(), req.AccountID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "internal server error")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "internal server error")
 		return
 	}
 
 	if account.Status == model.AccountStatusInactive {
-		respondError(w, http.StatusConflict, "account is deleted")
+		respondError(c, http.StatusConflict, CodeAccountDeleted, "account is deleted")
 		return
 	}
 
-	// Persist transaction with the signed amount
-	tx, err := h.store.CreateTransaction(r.Context(), req.AccountID, req.OperationTypeID, signedAmount)
+	tx, err := h.store.CreateTransaction(c.Request.Context(), req.AccountID, req.OperationTypeID, signedAmount)
 	if err != nil {
 		if errors.Is(err, store.ErrInsufficientBalance) {
-			respondError(w, http.StatusUnprocessableEntity, "insufficient balance")
+			respondError(c, http.StatusUnprocessableEntity, CodeInsufficientBalance, "insufficient balance")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "failed to create transaction")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to create transaction")
 		return
 	}
 
-	respondJSON(w, http.StatusCreated, tx)
+	respondJSON(c, http.StatusCreated, tx)
 }
 
 // Transfer sends money from one account to another.
@@ -86,84 +82,78 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 // @Produce json
 // @Param request body model.TransferRequest true "Transfer creation payload"
 // @Param Idempotency-Key header string true "Idempotency Key for the request"
-// @Success 201 {object} []model.Transaction
+// @Success 200 {object} []model.Transaction
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /transfer [post]
-func (h *Handler) Transfer(w http.ResponseWriter, r *http.Request) {
-	//fetch request header
-	idempotencyKey := r.Header.Get("Idempotency-Key")
+// @Router /api/v1/transfer [post]
+func (h *Handler) Transfer(c *gin.Context) {
+	idempotencyKey := c.GetHeader("Idempotency-Key")
 	if idempotencyKey == "" {
-		respondError(w, http.StatusBadRequest, "idempotency key is required")
+		respondError(c, http.StatusBadRequest, CodeIdempotencyKeyRequired, "idempotency key is required")
 		return
 	}
 
-	// Decode and validate request body
 	var req model.TransferRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidBody, "invalid request body")
 		return
 	}
 
 	if req.FromAccountID <= 0 || req.ToAccountID <= 0 {
-		respondError(w, http.StatusBadRequest, "account ids are required")
+		respondError(c, http.StatusBadRequest, CodeAccountIDsRequired, "account ids are required")
 		return
 	}
 
-	// Client always sends a positive amount; reject zero or negative
 	if req.Amount.LessThanOrEqual(decimal.Zero) {
-		respondError(w, http.StatusBadRequest, "amount must be greater than zero")
-		return
-	}
-
-	// Verify the account exist before creating the transaction
-	fromAccount, err := h.store.GetAccount(r.Context(), req.FromAccountID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
-			return
-		}
-		respondError(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-
-	if fromAccount.Status == model.AccountStatusInactive {
-		respondError(w, http.StatusConflict, "account is deleted")
-		return
-	}
-
-	// Verify the account exist before creating the transaction
-	toAccount, err := h.store.GetAccount(r.Context(), req.ToAccountID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
-			return
-		}
-		respondError(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-
-	if toAccount.Status == model.AccountStatusInactive {
-		respondError(w, http.StatusConflict, "account is deleted")
+		respondError(c, http.StatusBadRequest, CodeAmountInvalid, "amount must be greater than zero")
 		return
 	}
 
 	if req.FromAccountID == req.ToAccountID {
-		respondError(w, http.StatusBadRequest, "cannot send to your own account")
+		respondError(c, http.StatusBadRequest, CodeSameAccountTransfer, "cannot send to your own account")
 		return
 	}
 
-	// Persist transaction with the signed amount
-	tx, err := h.store.Transfer(r.Context(), req.FromAccountID, req.ToAccountID, req.Amount, idempotencyKey)
+	fromAccount, err := h.store.GetAccount(c.Request.Context(), req.FromAccountID)
 	if err != nil {
-		if errors.Is(err, store.ErrInsufficientBalance) {
-			respondError(w, http.StatusUnprocessableEntity, "insufficient balance")
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "failed to create transfer")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "internal server error")
 		return
 	}
 
-	respondJSON(w, http.StatusOK, tx)
+	if fromAccount.Status == model.AccountStatusInactive {
+		respondError(c, http.StatusConflict, CodeAccountDeleted, "account is deleted")
+		return
+	}
+
+	toAccount, err := h.store.GetAccount(c.Request.Context(), req.ToAccountID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
+			return
+		}
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "internal server error")
+		return
+	}
+
+	if toAccount.Status == model.AccountStatusInactive {
+		respondError(c, http.StatusConflict, CodeAccountDeleted, "account is deleted")
+		return
+	}
+
+	tx, err := h.store.Transfer(c.Request.Context(), req.FromAccountID, req.ToAccountID, req.Amount, idempotencyKey)
+	if err != nil {
+		if errors.Is(err, store.ErrInsufficientBalance) {
+			respondError(c, http.StatusUnprocessableEntity, CodeInsufficientBalance, "insufficient balance")
+			return
+		}
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to create transfer")
+		return
+	}
+
+	respondJSON(c, http.StatusOK, tx)
 }

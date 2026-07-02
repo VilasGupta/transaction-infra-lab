@@ -20,16 +20,17 @@ A Go + MySQL REST API (accounts & transactions) being incrementally enhanced wit
 
 ## Key decisions
 - Stay with **MySQL** (no PostgreSQL switch until optional Phase 10)
-- Stay with **stdlib net/http** (no Gin/Fiber)
+- **Gin** as the HTTP framework (`gin.New()`, not `gin.Default()`)
+- Routes versioned under `/api/v1`; infrastructure routes (`/health`, `/metrics`, `/swagger`) at root
 - Each phase is interactive and educational — explain concepts before implementing
 
 ## Tech stack
-- Go 1.26, stdlib `net/http` router
+- Go 1.26, **Gin** HTTP framework
 - MySQL 8.0
 - Docker + Docker Compose
 - `log/slog` for structured logging
 - `shopspring/decimal` for money
-- `testify` for tests (31 tests total)
+- `testify` for tests
 
 ## Commands
 ```bash

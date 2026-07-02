@@ -1,10 +1,11 @@
 package handler
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/VilasGupta/transaction-infra-lab/internal/store"
@@ -31,32 +32,30 @@ func New(s store.Store) *Handler {
 // @Success 201 {object} model.Account "Account created"
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /accounts [post]
-func (h *Handler) CreateAccount(w http.ResponseWriter, r *http.Request) {
-	// Decode and validate request body
+// @Router /api/v1/accounts [post]
+func (h *Handler) CreateAccount(c *gin.Context) {
 	var req model.CreateAccountRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidBody, "invalid request body")
 		return
 	}
 
 	if req.DocumentNumber == "" {
-		respondError(w, http.StatusBadRequest, "document_number is required")
+		respondError(c, http.StatusBadRequest, CodeDocumentNumberRequired, "document_number is required")
 		return
 	}
 
-	// Create account; if document_number already exists, return the existing one (idempotent)
-	account, err := h.store.CreateAccount(r.Context(), req.DocumentNumber)
+	account, err := h.store.CreateAccount(c.Request.Context(), req.DocumentNumber)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			respondJSON(w, http.StatusOK, account)
+			respondJSON(c, http.StatusOK, account)
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "failed to create account")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to create account")
 		return
 	}
 
-	respondJSON(w, http.StatusCreated, account)
+	respondJSON(c, http.StatusCreated, account)
 }
 
 // GetAccount retrieves an account by ID.
@@ -69,28 +68,25 @@ func (h *Handler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /accounts/{accountId} [get]
-func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
-	// Parse account ID from URL path
-	idStr := r.PathValue("accountId")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+// @Router /api/v1/accounts/{accountId} [get]
+func (h *Handler) GetAccount(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("accountId"), 10, 64)
 	if err != nil {
-		respondError(w, http.StatusBadRequest, "invalid account id")
+		respondError(c, http.StatusBadRequest, CodeInvalidAccountID, "invalid account id")
 		return
 	}
 
-	// Fetch account from store
-	account, err := h.store.GetAccount(r.Context(), id)
+	account, err := h.store.GetAccount(c.Request.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "internal server error")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "internal server error")
 		return
 	}
 
-	respondJSON(w, http.StatusOK, account)
+	respondJSON(c, http.StatusOK, account)
 }
 
 // DeleteAccount soft-deletes an account by ID.
@@ -102,25 +98,24 @@ func (h *Handler) GetAccount(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /accounts/{accountId} [delete]
-func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("accountId")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+// @Router /api/v1/accounts/{accountId} [delete]
+func (h *Handler) DeleteAccount(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("accountId"), 10, 64)
 	if err != nil {
-		respondError(w, http.StatusBadRequest, "invalid account id")
+		respondError(c, http.StatusBadRequest, CodeInvalidAccountID, "invalid account id")
 		return
 	}
 
-	if err := h.store.DeleteAccount(r.Context(), id); err != nil {
+	if err := h.store.DeleteAccount(c.Request.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "failed to delete account")
+		respondError(c, http.StatusInternalServerError, CodeFailedToDeleteAccount, "failed to delete account")
 		return
 	}
 
-	w.WriteHeader(http.StatusNoContent)
+	c.Status(http.StatusNoContent)
 }
 
 // PatchAccount updates an account's document number.
@@ -136,41 +131,40 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} errorResponse
 // @Failure 409 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /accounts/{accountId} [patch]
-func (h *Handler) PatchAccount(w http.ResponseWriter, r *http.Request) {
-	idStr := r.PathValue("accountId")
-	id, err := strconv.ParseInt(idStr, 10, 64)
+// @Router /api/v1/accounts/{accountId} [patch]
+func (h *Handler) PatchAccount(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("accountId"), 10, 64)
 	if err != nil {
-		respondError(w, http.StatusBadRequest, "invalid account id")
+		respondError(c, http.StatusBadRequest, CodeInvalidAccountID, "invalid account id")
 		return
 	}
 
 	var req model.PatchAccountRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidBody, "invalid request body")
 		return
 	}
 
 	if req.DocumentNumber == nil || *req.DocumentNumber == "" {
-		respondError(w, http.StatusBadRequest, "document_number is required")
+		respondError(c, http.StatusBadRequest, CodeDocumentNumberRequired, "document_number is required")
 		return
 	}
 
-	account, err := h.store.PatchAccount(r.Context(), id, *req.DocumentNumber)
+	account, err := h.store.PatchAccount(c.Request.Context(), id, *req.DocumentNumber)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
 			return
 		}
 		if errors.Is(err, store.ErrDuplicate) {
-			respondError(w, http.StatusConflict, "document_number already in use")
+			respondError(c, http.StatusConflict, CodeDocumentNumberInUse, "document_number already in use")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "failed to update account")
+		respondError(c, http.StatusInternalServerError, CodeFailedToUpdateAccount, "failed to update account")
 		return
 	}
 
-	respondJSON(w, http.StatusOK, account)
+	respondJSON(c, http.StatusOK, account)
 }
 
 // AccountStatement retrieves an account statement by ID.
@@ -185,59 +179,53 @@ func (h *Handler) PatchAccount(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
-// @Router /accounts/{accountId}/statement [get]
-func (h *Handler) AccountStatement(w http.ResponseWriter, r *http.Request) {
-	// Parse account ID from URL path
-	idStr := r.PathValue("accountId")
-
-	id, err := strconv.ParseInt(idStr, 10, 64)
+// @Router /api/v1/accounts/{accountId}/statement [get]
+func (h *Handler) AccountStatement(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("accountId"), 10, 64)
 	if err != nil {
-		respondError(w, http.StatusBadRequest, "invalid account id")
+		respondError(c, http.StatusBadRequest, CodeInvalidAccountID, "invalid account id")
 		return
 	}
 
-	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit, err := strconv.Atoi(c.Query("limit"))
 	if err != nil || limit <= 0 {
 		limit = 10
 	}
 
 	if limit > 100 {
-		respondError(w, http.StatusBadRequest, "limit upto 100 only")
+		respondError(c, http.StatusBadRequest, CodeLimitExceeded, "limit upto 100 only")
 		return
 	}
 
-	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+	offset, err := strconv.Atoi(c.Query("offset"))
 	if err != nil || offset < 0 {
 		offset = 0
 	}
 
-	// Fetch account from store
-	account, err := h.store.GetAccount(r.Context(), id)
+	account, err := h.store.GetAccount(c.Request.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "account not found")
+			respondError(c, http.StatusNotFound, CodeAccountNotFound, "account not found")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "internal server error")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "internal server error")
 		return
 	}
 
-	transaction, total, err := h.store.AccountStatement(r.Context(), id, limit, offset)
+	transactions, total, err := h.store.AccountStatement(c.Request.Context(), id, limit, offset)
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, "failed to fetch statement")
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to fetch statement")
 		return
 	}
 
-	response := model.StatementResponse{
+	respondJSON(c, http.StatusOK, model.StatementResponse{
 		AccountID:    account.AccountID,
 		Balance:      account.Balance,
-		Transactions: transaction,
+		Transactions: transactions,
 		Pagination: model.Pagination{
 			Limit:  limit,
 			Offset: offset,
 			Total:  total,
 		},
-	}
-
-	respondJSON(w, http.StatusOK, response)
+	})
 }

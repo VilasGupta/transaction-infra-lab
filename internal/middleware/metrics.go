@@ -1,10 +1,10 @@
 package middleware
 
 import (
-	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -49,27 +49,24 @@ func NewMetrics(reg prometheus.Registerer) *MetricsMiddleware {
 	}
 }
 
-// Handler returns a middleware that records http_requests_total, http_request_duration_seconds,
-// and http_errors_total for every request. It follows the same func(http.Handler) http.Handler
-// pattern as Logging and reuses the responseWriter wrapper from logging.go.
-func (m *MetricsMiddleware) Handler() func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			wrapped := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+// Handler returns a Gin middleware that records http_requests_total,
+// http_request_duration_seconds, and http_errors_total for every request.
+// Uses c.FullPath() for the path label so metrics are grouped by route
+// template (e.g. /api/v1/accounts/:accountId) rather than raw URL.
+func (m *MetricsMiddleware) Handler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
 
-			next.ServeHTTP(wrapped, r)
+		status := strconv.Itoa(c.Writer.Status())
+		path := c.FullPath()
+		method := c.Request.Method
 
-			status := strconv.Itoa(wrapped.statusCode)
-			method := r.Method
-			path := r.URL.Path
+		m.requestsTotal.WithLabelValues(method, path, status).Inc()
+		m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
 
-			m.requestsTotal.WithLabelValues(method, path, status).Inc()
-			m.requestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
-
-			if wrapped.statusCode >= 400 {
-				m.errorsTotal.WithLabelValues(method, path, status).Inc()
-			}
-		})
+		if c.Writer.Status() >= 400 {
+			m.errorsTotal.WithLabelValues(method, path, status).Inc()
+		}
 	}
 }

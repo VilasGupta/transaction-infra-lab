@@ -8,74 +8,74 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+func init() {
+	gin.SetMode(gin.TestMode)
+}
+
 func TestLoggingMiddleware(t *testing.T) {
 	tests := []struct {
 		name       string
-		handler    http.HandlerFunc
 		method     string
 		path       string
+		routePath  string
+		statusCode int
 		wantStatus int
 	}{
 		{
-			name: "logs 200 for successful request",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.Write([]byte("ok"))
-			},
+			name:       "logs 200 for successful request",
 			method:     "GET",
 			path:       "/health",
+			routePath:  "/health",
+			statusCode: http.StatusOK,
 			wantStatus: 200,
 		},
 		{
-			name: "logs 201 for created",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusCreated)
-				w.Write([]byte(`{"id":1}`))
-			},
+			name:       "logs 201 for created",
 			method:     "POST",
 			path:       "/accounts",
+			routePath:  "/accounts",
+			statusCode: http.StatusCreated,
 			wantStatus: 201,
 		},
 		{
-			name: "logs 404 for not found",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNotFound)
-			},
+			name:       "logs 404 for not found",
 			method:     "GET",
 			path:       "/accounts/999",
+			routePath:  "/accounts/:id",
+			statusCode: http.StatusNotFound,
 			wantStatus: 404,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Write logs to a buffer so we can inspect them
 			var buf bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&buf, nil))
 
-			// Build the middleware chain: Logging -> test handler
-			middleware := Logging(logger)
-			wrapped := middleware(tt.handler)
+			r := gin.New()
+			r.Use(Logging(logger))
+			r.Handle(tt.method, tt.routePath, func(c *gin.Context) {
+				c.Status(tt.statusCode)
+			})
 
-			// Fire a test request
 			req := httptest.NewRequest(tt.method, tt.path, nil)
 			rec := httptest.NewRecorder()
-			wrapped.ServeHTTP(rec, req)
+			r.ServeHTTP(rec, req)
 
-			// Verify the handler's response passed through
 			assert.Equal(t, tt.wantStatus, rec.Code)
 
-			// Verify the log line was written with correct fields
 			var logEntry map[string]any
 			err := json.Unmarshal(buf.Bytes(), &logEntry)
 			require.NoError(t, err, "log output should be valid JSON")
 
 			assert.Equal(t, "request completed", logEntry["msg"])
 			assert.Equal(t, tt.method, logEntry["method"])
-			assert.Equal(t, tt.path, logEntry["path"])
+			assert.Equal(t, tt.routePath, logEntry["path"])
 			assert.Equal(t, float64(tt.wantStatus), logEntry["status"])
 			assert.Contains(t, logEntry, "duration_ms")
 			assert.Contains(t, logEntry, "remote")
