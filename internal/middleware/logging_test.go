@@ -58,6 +58,7 @@ func TestLoggingMiddleware(t *testing.T) {
 			logger := slog.New(slog.NewJSONHandler(&buf, nil))
 
 			r := gin.New()
+			r.Use(RequestID())
 			r.Use(Logging(logger))
 			r.Handle(tt.method, tt.routePath, func(c *gin.Context) {
 				c.Status(tt.statusCode)
@@ -79,6 +80,52 @@ func TestLoggingMiddleware(t *testing.T) {
 			assert.Equal(t, float64(tt.wantStatus), logEntry["status"])
 			assert.Contains(t, logEntry, "duration_ms")
 			assert.Contains(t, logEntry, "remote")
+			assert.Contains(t, logEntry, "request_id")
 		})
 	}
+}
+
+func TestLoggerFrom(t *testing.T) {
+	t.Run("returns injected logger", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
+
+		r := gin.New()
+		r.Use(RequestID())
+		r.Use(Logging(logger))
+		r.GET("/test", func(c *gin.Context) {
+			log := LoggerFrom(c.Request.Context())
+			log.Info("inside handler")
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+
+		// Two log lines: "inside handler" then "request completed"
+		lines := bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n"))
+		require.Len(t, lines, 2)
+
+		var handlerLog map[string]any
+		require.NoError(t, json.Unmarshal(lines[0], &handlerLog))
+		assert.Equal(t, "inside handler", handlerLog["msg"])
+		assert.Contains(t, handlerLog, "request_id")
+	})
+
+	t.Run("falls back to slog.Default() when no logger in context", func(t *testing.T) {
+		r := gin.New()
+		r.GET("/test", func(c *gin.Context) {
+			log := LoggerFrom(c.Request.Context())
+			assert.Equal(t, slog.Default(), log)
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
 }

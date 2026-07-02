@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"time"
 
+	"github.com/VilasGupta/transaction-infra-lab/internal/middleware"
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/go-sql-driver/mysql"
 	"github.com/shopspring/decimal"
@@ -21,27 +23,33 @@ func NewMySQLStore(db *sql.DB) *MySQLStore {
 	return &MySQLStore{db: db}
 }
 
+func (s *MySQLStore) log(ctx context.Context) *slog.Logger {
+	return middleware.LoggerFrom(ctx)
+}
+
 // CreateAccount inserts a new account. Returns the existing account with ErrDuplicate if the document number is already taken.
 func (s *MySQLStore) CreateAccount(ctx context.Context, documentNumber string) (model.Account, error) {
 	result, err := s.db.ExecContext(ctx,
 		"INSERT INTO accounts (document_number) VALUES (?)", documentNumber)
 	if err != nil {
-		// Duplicate document_number — fetch and return the existing account for idempotency
 		if isDuplicateKey(err) {
 			var account model.Account
 			qErr := s.db.QueryRowContext(ctx,
 				"SELECT account_id, document_number FROM accounts WHERE document_number = ?", documentNumber,
 			).Scan(&account.AccountID, &account.DocumentNumber)
 			if qErr != nil {
+				s.log(ctx).Error("failed to fetch existing account after duplicate", "error", qErr)
 				return model.Account{}, qErr
 			}
 			return account, ErrDuplicate
 		}
+		s.log(ctx).Error("failed to insert account", "error", err)
 		return model.Account{}, err
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
+		s.log(ctx).Error("failed to get last insert id for account", "error", err)
 		return model.Account{}, err
 	}
 
@@ -67,9 +75,11 @@ func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, e
 		"SELECT account_id, document_number, balance, status FROM accounts WHERE account_id = ?", id,
 	).Scan(&account.AccountID, &account.DocumentNumber, &account.Balance, &account.Status)
 
-	// Map sql.ErrNoRows to our sentinel so the handler can return 404
 	if err == sql.ErrNoRows {
 		return model.Account{}, ErrNotFound
+	}
+	if err != nil {
+		s.log(ctx).Error("failed to get account", "account_id", id, "error", err)
 	}
 	return account, err
 }
@@ -79,11 +89,13 @@ func (s *MySQLStore) DeleteAccount(ctx context.Context, id int64) error {
 	result, err := s.db.ExecContext(ctx,
 		"UPDATE accounts SET status = ? WHERE account_id = ?", model.AccountStatusInactive, id)
 	if err != nil {
+		s.log(ctx).Error("failed to delete account", "account_id", id, "error", err)
 		return err
 	}
 
 	rows, err := result.RowsAffected()
 	if err != nil {
+		s.log(ctx).Error("failed to get rows affected for delete", "account_id", id, "error", err)
 		return err
 	}
 	if rows == 0 {
@@ -105,6 +117,7 @@ func (s *MySQLStore) PatchAccount(ctx context.Context, id int64, documentNumber 
 		if isDuplicateKey(err) {
 			return model.Account{}, ErrDuplicate
 		}
+		s.log(ctx).Error("failed to patch account", "account_id", id, "error", err)
 		return model.Account{}, err
 	}
 
@@ -120,6 +133,7 @@ func (s *MySQLStore) PurgeDeletedAccounts(ctx context.Context) (int64, error) {
 		 WHERE a.status = ? AND t.transaction_id IS NULL`,
 		model.AccountStatusInactive)
 	if err != nil {
+		s.log(ctx).Error("failed to purge deleted accounts", "error", err)
 		return 0, err
 	}
 	return result.RowsAffected()
@@ -131,6 +145,7 @@ func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limi
 		"SELECT COUNT(*) FROM transactions WHERE account_id = ?", accountID,
 	).Scan(&total)
 	if err != nil {
+		s.log(ctx).Error("failed to count transactions for statement", "account_id", accountID, "error", err)
 		return nil, 0, err
 	}
 
@@ -143,6 +158,7 @@ func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limi
 		 LIMIT ? OFFSET ?`,
 		accountID, limit, offset)
 	if err != nil {
+		s.log(ctx).Error("failed to query statement", "account_id", accountID, "error", err)
 		return nil, 0, err
 	}
 	defer rows.Close()
@@ -151,11 +167,13 @@ func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limi
 	for rows.Next() {
 		var t model.StatementTransaction
 		if err := rows.Scan(&t.TransactionID, &t.OperationTypeID, &t.Amount, &t.EventDate, &t.RunningBalance); err != nil {
+			s.log(ctx).Error("failed to scan statement row", "account_id", accountID, "error", err)
 			return nil, 0, err
 		}
 		transactions = append(transactions, t)
 	}
 	if err := rows.Err(); err != nil {
+		s.log(ctx).Error("statement rows iteration error", "account_id", accountID, "error", err)
 		return nil, 0, err
 	}
 
@@ -166,68 +184,68 @@ func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limi
 func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error) {
 	dbTX, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		s.log(ctx).Error("failed to begin transaction", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
 	}
 
 	defer dbTX.Rollback()
 
 	var currentBalance decimal.Decimal
-
 	err = dbTX.QueryRowContext(ctx,
 		"SELECT balance from accounts where account_id = ? for UPDATE", accountID,
 	).Scan(&currentBalance)
-
 	if err != nil {
+		s.log(ctx).Error("failed to lock account for transaction", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
 	}
 
 	newBalance := currentBalance.Add(amount)
-
 	if newBalance.IsNegative() {
 		return model.Transaction{}, ErrInsufficientBalance
 	}
 
 	_, err = dbTX.ExecContext(ctx,
 		"UPDATE accounts SET balance = ? where account_id = ?", newBalance.StringFixed(2), accountID)
-
 	if err != nil {
+		s.log(ctx).Error("failed to update balance", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
 	}
 
-	// Insert with StringFixed(2) to match the DECIMAL(15,2) column precision
 	result, err := dbTX.ExecContext(ctx,
 		"INSERT INTO transactions (account_id, operation_type_id, amount) VALUES (?, ?, ?)",
 		accountID, operationTypeID, amount.StringFixed(2))
 	if err != nil {
+		s.log(ctx).Error("failed to insert transaction", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
+		s.log(ctx).Error("failed to get last insert id for transaction", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
 	}
 
-	// Re-query to get the server-generated event_date (DEFAULT CURRENT_TIMESTAMP)
 	var tx model.Transaction
 	err = dbTX.QueryRowContext(ctx,
 		"SELECT transaction_id, account_id, operation_type_id, amount, event_date FROM transactions WHERE transaction_id = ?", id,
 	).Scan(&tx.TransactionID, &tx.AccountID, &tx.OperationTypeID, &tx.Amount, &tx.EventDate)
-
 	if err != nil {
+		s.log(ctx).Error("failed to re-query transaction after insert", "transaction_id", id, "error", err)
 		return model.Transaction{}, err
 	}
 
 	if err := dbTX.Commit(); err != nil {
+		s.log(ctx).Error("failed to commit transaction", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
 	}
 
-	return tx, err
+	return tx, nil
 }
 
 func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error) {
-	//being txn
 	dbTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		s.log(ctx).Error("failed to begin transfer transaction", "from_account_id", fromAccountID, "to_account_id", toAccountID, "error", err)
 		return nil, err
 	}
 
@@ -243,41 +261,35 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 		firstID, secondID = fromAccountID, toAccountID
 	}
 
-	//Deterministic locking
-	//lock first row
 	err = dbTx.QueryRowContext(ctx,
 		"SELECT balance from accounts where account_id = ? for update", firstID,
 	).Scan(&tx1.Balance)
-
 	if err != nil {
+		s.log(ctx).Error("failed to lock first account for transfer", "account_id", firstID, "error", err)
 		return nil, err
 	}
 
-	//lock 2nd row
 	err = dbTx.QueryRowContext(ctx,
 		"SELECT balance from accounts where account_id = ? for update", secondID,
 	).Scan(&tx2.Balance)
-
 	if err != nil {
+		s.log(ctx).Error("failed to lock second account for transfer", "account_id", secondID, "error", err)
 		return nil, err
 	}
 
-	//check for idempotency - safe here because both accounts are locked,
-	//so a concurrent request for the same transfer_id has either already
-	//committed (and is now visible) or is blocked waiting on these locks
 	rows, err := dbTx.QueryContext(ctx,
 		"SELECT transaction_id, account_id, transfer_id, operation_type_id, amount, event_date from transactions where transfer_id = ?", transferID)
-
 	if err != nil {
+		s.log(ctx).Error("failed to check idempotency for transfer", "transfer_id", transferID, "error", err)
 		return nil, err
 	}
-
 	defer rows.Close()
 
 	var existingTransactions []model.Transaction
 	for rows.Next() {
 		var t model.Transaction
 		if err := rows.Scan(&t.TransactionID, &t.AccountID, &t.TransferID, &t.OperationTypeID, &t.Amount, &t.EventDate); err != nil {
+			s.log(ctx).Error("failed to scan existing transfer rows", "transfer_id", transferID, "error", err)
 			return nil, err
 		}
 		existingTransactions = append(existingTransactions, model.Transaction{
@@ -290,12 +302,11 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 		})
 	}
 	if len(existingTransactions) > 0 {
+		s.log(ctx).Info("duplicate transfer request, returning existing result", "transfer_id", transferID)
 		return existingTransactions, nil
 	}
 
-	//validate from account balance
 	var fromAccountCurBalance, toAccountCurBalance decimal.Decimal
-
 	if firstID == fromAccountID {
 		fromAccountCurBalance = tx1.Balance
 		toAccountCurBalance = tx2.Balance
@@ -304,87 +315,78 @@ func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccoun
 		toAccountCurBalance = tx1.Balance
 	}
 
-	fromAccountNewBalance := fromAccountCurBalance.Sub(amount)
-	toAccountNewBalance := toAccountCurBalance.Add(amount)
 	if fromAccountCurBalance.LessThan(amount) {
 		return nil, ErrInsufficientBalance
 	}
 
-	//update from account balance
-	_, err = dbTx.ExecContext(ctx,
-		"UPDATE accounts set balance = ? where account_id = ?", fromAccountNewBalance.StringFixed(2), fromAccountID,
-	)
+	fromAccountNewBalance := fromAccountCurBalance.Sub(amount)
+	toAccountNewBalance := toAccountCurBalance.Add(amount)
 
+	_, err = dbTx.ExecContext(ctx,
+		"UPDATE accounts set balance = ? where account_id = ?", fromAccountNewBalance.StringFixed(2), fromAccountID)
 	if err != nil {
+		s.log(ctx).Error("failed to update from account balance", "from_account_id", fromAccountID, "error", err)
 		return nil, err
 	}
 
-	//update to account balance
 	_, err = dbTx.ExecContext(ctx,
-		"UPDATE accounts set balance = ? where account_id = ?", toAccountNewBalance.StringFixed(2), toAccountID,
-	)
-
+		"UPDATE accounts set balance = ? where account_id = ?", toAccountNewBalance.StringFixed(2), toAccountID)
 	if err != nil {
+		s.log(ctx).Error("failed to update to account balance", "to_account_id", toAccountID, "error", err)
 		return nil, err
 	}
 
-	//create an entry in transaction table for from account
 	now := time.Now()
 
 	fromResult, err := dbTx.ExecContext(ctx,
 		"INSERT INTO transactions (account_id, transfer_id, operation_type_id, amount, event_date) VALUES (?, ?, ?, ?, ?)",
-		fromAccountID, transferID, model.OperationTransferOut, amount.Neg(), now,
-	)
-
+		fromAccountID, transferID, model.OperationTransferOut, amount.Neg(), now)
 	if err != nil {
+		s.log(ctx).Error("failed to insert debit transaction for transfer", "from_account_id", fromAccountID, "error", err)
 		return nil, err
 	}
 
-	//create an entry in transaction table for to account
 	toResult, err := dbTx.ExecContext(ctx,
 		"INSERT INTO transactions (account_id, transfer_id, operation_type_id, amount, event_date) VALUES (?, ?, ?, ?, ?)",
-		toAccountID, transferID, model.OperationTransferIn, amount.Abs(), now,
-	)
-
+		toAccountID, transferID, model.OperationTransferIn, amount.Abs(), now)
 	if err != nil {
+		s.log(ctx).Error("failed to insert credit transaction for transfer", "to_account_id", toAccountID, "error", err)
 		return nil, err
 	}
 
-	err = dbTx.Commit()
-	if err != nil {
+	if err = dbTx.Commit(); err != nil {
+		s.log(ctx).Error("failed to commit transfer", "from_account_id", fromAccountID, "to_account_id", toAccountID, "error", err)
 		return nil, err
 	}
-
-	//prepare result
-	var result []model.Transaction
 
 	fromID, err := fromResult.LastInsertId()
 	if err != nil {
+		s.log(ctx).Error("failed to get last insert id for debit transaction", "error", err)
 		return nil, err
 	}
 
 	toID, err := toResult.LastInsertId()
 	if err != nil {
+		s.log(ctx).Error("failed to get last insert id for credit transaction", "error", err)
 		return nil, err
 	}
 
-	result = append(result, model.Transaction{
-		TransactionID:   fromID,
-		AccountID:       fromAccountID,
-		TransferID:      transferID,
-		OperationTypeID: model.OperationTransferOut,
-		Amount:          amount.Neg(),
-		EventDate:       now,
-	})
-
-	result = append(result, model.Transaction{
-		TransactionID:   toID,
-		AccountID:       toAccountID,
-		TransferID:      transferID,
-		OperationTypeID: model.OperationTransferIn,
-		Amount:          amount.Abs(),
-		EventDate:       now,
-	})
-
-	return result, nil
+	return []model.Transaction{
+		{
+			TransactionID:   fromID,
+			AccountID:       fromAccountID,
+			TransferID:      transferID,
+			OperationTypeID: model.OperationTransferOut,
+			Amount:          amount.Neg(),
+			EventDate:       now,
+		},
+		{
+			TransactionID:   toID,
+			AccountID:       toAccountID,
+			TransferID:      transferID,
+			OperationTypeID: model.OperationTransferIn,
+			Amount:          amount.Abs(),
+			EventDate:       now,
+		},
+	}, nil
 }
