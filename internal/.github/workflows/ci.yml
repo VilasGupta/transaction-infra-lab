@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [gin-master]
+    branches: [master-gin]
   pull_request:
-    branches: [gin-master]
+    branches: [master-gin]
 
 jobs:
   test:
