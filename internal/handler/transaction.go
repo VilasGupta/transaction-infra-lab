@@ -65,6 +65,7 @@ func (h *Handler) CreateTransaction(c *gin.Context) {
 		return
 	}
 
+	//inactive account status
 	if account.Status == model.AccountStatusInactive {
 		log.Warn("transaction attempted on deleted account", "account_id", req.AccountID)
 		respondError(c, http.StatusConflict, CodeAccountDeleted, "account is deleted")
