@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transaction-infra-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: transaction-infra-lab
+  template:
+    metadata:
+      labels:
+        app: transaction-infra-lab
+    spec:
+      containers:
+        - name: transaction-infra-lab
+          image: ghcr.io/vilasgupta/transaction-infra-lab:latest
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: transaction-infra-lab-config
+            - secretRef:
+                name: transaction-infra-lab-secret
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
