@@ -1,0 +1,57 @@
+# StatefulSet manages pods that need stable identity and persistent storage.
+# Unlike Deployments (where pods are interchangeable), StatefulSet pods have:
+#   - Stable, predictable names: mysql-0, mysql-1, etc.
+#   - Stable DNS: mysql-0.mysql-service
+#   - Their own PersistentVolume that reattaches on restart (data survives pod death)
+# Use StatefulSet for: databases, message queues, caches — anything stateful.
+# Use Deployment for: stateless apps like the Go API.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+spec:
+  # Must reference the headless Service — enables stable DNS names per pod.
+  serviceName: mysql-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                # secretKeyRef pulls a single key from a Secret.
+                # (vs envFrom.secretRef which pulls ALL keys from a Secret)
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_ROOT_PASSWORD
+            # MySQL will create this database on first startup if it doesn't exist.
+            - name: MYSQL_DATABASE
+              value: transactions
+          volumeMounts:
+            # Mount the persistent volume at MySQL's data directory.
+            # All database files live here — survives pod restarts.
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+  # volumeClaimTemplates automatically creates a PersistentVolumeClaim for each pod.
+  # mysql-0 gets its own dedicated 1Gi volume that is never shared with other pods.
+  # kind's default StorageClass provisions this as local disk on the node.
+  volumeClaimTemplates:
+    - metadata:
+        name: mysql-data
+      spec:
+        # ReadWriteOnce = can be mounted by one node at a time (sufficient for a single MySQL pod).
+        # Other modes: ReadWriteMany (shared across nodes, needs network storage like NFS/EFS).
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

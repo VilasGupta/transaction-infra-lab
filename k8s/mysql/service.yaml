@@ -1,0 +1,19 @@
+# Headless Service for MySQL (clusterIP: None).
+# A regular Service load-balances across pods and hides their individual IPs.
+# A headless Service skips that — DNS returns the pod IP directly.
+# StatefulSets require a headless service so each pod gets a stable DNS name:
+#   mysql-0.mysql-service (pod 0)
+#   mysql-1.mysql-service (pod 1, if replicas > 1)
+# This is how replicas in a MySQL cluster find each other.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-service
+spec:
+  selector:
+    app: mysql
+  # clusterIP: None makes this a headless service — no virtual IP, DNS returns pod IPs directly.
+  clusterIP: None
+  ports:
+    - port: 3306
+      targetPort: 3306

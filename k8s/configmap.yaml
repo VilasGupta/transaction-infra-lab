@@ -1,9 +1,17 @@
+# ConfigMap stores non-sensitive configuration as plain text key-value pairs.
+# Injected into pods as environment variables via envFrom.configMapRef in the Deployment.
+# Use Secret (not ConfigMap) for anything sensitive like passwords or API keys.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: transaction-infra-lab-config
 data:
-  DB_HOST: host.docker.internal
-  DB_PORT: "3308"
+  # mysql-service resolves via Kubernetes cluster DNS to the MySQL StatefulSet pod.
+  # In Phase 4a this was host.docker.internal (MySQL was outside the cluster).
+  DB_HOST: mysql-service
+  # Internal MySQL port — no Docker port mapping needed inside the cluster.
+  DB_PORT: "3306"
   DB_NAME: transactions
+  # The app listens on 8080 inside the container. Docker Compose mapped this to 3000
+  # on the host, but inside Kubernetes the Service handles external port mapping.
   SERVER_PORT: "8080"

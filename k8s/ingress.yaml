@@ -1,15 +1,28 @@
+# Ingress routes external HTTP/HTTPS traffic into the cluster based on rules (host, path).
+# Requires an Ingress Controller to be installed — here we use ingress-nginx.
+# In production: AWS ALB Ingress Controller, GKE built-in ingress, etc.
+#
+# Traffic flow:
+#   curl localhost:80
+#     → kind node (port 80 mapped via kind-config.yaml extraPortMappings)
+#       → ingress-nginx controller pod
+#         → transaction-infra-lab-service
+#           → transaction-infra-lab pod
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: transaction-infra-lab-ingress
   annotations:
+    # Rewrites the path before forwarding to the backend service.
     nginx.ingress.kubernetes.io/rewrite-target: /
 spec:
+  # Tells Kubernetes which Ingress Controller should handle this Ingress object.
   ingressClassName: nginx
   rules:
     - http:
         paths:
           - path: /
+            # Prefix means any path starting with "/" matches (i.e. all requests).
             pathType: Prefix
             backend:
               service:

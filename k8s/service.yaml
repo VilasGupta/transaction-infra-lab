@@ -1,12 +1,21 @@
+# Service provides a stable network endpoint for a set of pods.
+# Pods are ephemeral and get new IPs on restart — the Service IP/DNS stays constant.
+# The selector links this Service to pods with the matching label.
 apiVersion: v1
 kind: Service
 metadata:
   name: transaction-infra-lab-service
 spec:
+  # Routes traffic to pods with this label — must match template.metadata.labels in the Deployment.
   selector:
     app: transaction-infra-lab
+  # NodePort exposes the service on a fixed port on every node.
+  # Three types:
+  #   ClusterIP  — only reachable inside the cluster (default)
+  #   NodePort   — reachable from outside via <nodeIP>:<nodePort>
+  #   LoadBalancer — provisions a cloud load balancer (AWS ELB, GCP LB) in front
   type: NodePort
   ports:
-    - port: 80
-      targetPort: 8080
-      nodePort: 30000
+    - port: 80        # port used by other services inside the cluster to reach this one
+      targetPort: 8080 # port the app container actually listens on
+      nodePort: 30000  # port exposed on the node; used before Ingress was added

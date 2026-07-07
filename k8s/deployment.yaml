@@ -1,9 +1,19 @@
+# Deployment manages stateless application pods.
+# It ensures the desired number of replicas are always running and handles
+# rolling updates (zero-downtime deploys) and rollbacks.
+#
+# Hierarchy: Deployment → ReplicaSet → Pod(s)
+#   Deployment declares desired state (3 replicas of image X)
+#   ReplicaSet ensures that count is maintained
+#   Pods are the actual running containers
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: transaction-infra-lab
 spec:
   replicas: 1
+  # selector.matchLabels must match template.metadata.labels.
+  # This is how the Deployment knows which pods it owns.
   selector:
     matchLabels:
       app: transaction-infra-lab
@@ -12,22 +22,44 @@ spec:
       labels:
         app: transaction-infra-lab
     spec:
+      initContainers:
+        # initContainers run to completion before the main container starts.
+        # This one polls MySQL until it accepts TCP connections on port 3306,
+        # preventing the app from starting (and failing migrations) before the DB is ready.
+        - name: wait-for-mysql
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z mysql-service 3306; do
+                echo "waiting for mysql...";
+                sleep 2;
+              done;
+              echo "mysql is ready"
       containers:
         - name: transaction-infra-lab
           image: ghcr.io/vilasgupta/transaction-infra-lab:latest
           ports:
             - containerPort: 8080
+          # envFrom injects all keys from the ConfigMap and Secret as environment variables.
+          # No need to list them individually — the app reads them via os.Getenv().
           envFrom:
             - configMapRef:
                 name: transaction-infra-lab-config
             - secretRef:
                 name: transaction-infra-lab-secret
+          # Liveness probe: restarts the pod if the app stops responding.
+          # Detects deadlocks or stuck processes that haven't crashed outright.
           livenessProbe:
             httpGet:
               path: /health
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 15
+          # Readiness probe: gates traffic to this pod until it's ready to serve.
+          # Kubernetes won't send requests to a pod that hasn't passed this check.
+          # Critical for zero-downtime rolling deploys — new pod must be ready before old one is removed.
           readinessProbe:
             httpGet:
               path: /health
