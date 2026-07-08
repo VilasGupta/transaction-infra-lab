@@ -1,0 +1,14 @@
+Transaction Infra Lab is deployed!
+
+Access the API:
+  curl http://localhost/health
+  curl http://localhost/api/v1/accounts
+
+To check pod status:
+  kubectl get pods
+
+To view app logs:
+  kubectl logs deployment/{{ .Release.Name }}
+
+To upgrade the release:
+  helm upgrade {{ .Release.Name }} ./transaction-infra-lab

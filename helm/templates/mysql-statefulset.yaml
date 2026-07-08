@@ -1,0 +1,49 @@
+# NOTE: Running MySQL inside Kubernetes is for learning purposes only.
+# In production, databases are never run inside the app's Kubernetes cluster.
+# Instead, use a managed database service:
+#   AWS  → RDS (aws_db_instance in Terraform)
+#   GCP  → Cloud SQL
+#   Azure → Azure Database for MySQL
+# Managed DBs give you automated backups, multi-AZ failover, and read replicas
+# out of the box. Your app connects the same way — just a different hostname.
+# This StatefulSet teaches the concepts (PersistentVolumes, headless services,
+# stable pod identity) that also apply to other stateful workloads like Redis or Kafka.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+spec:
+  serviceName: mysql-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: {{ .Values.mysql.image }}
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_ROOT_PASSWORD
+            - name: MYSQL_DATABASE
+              value: {{ .Values.mysql.database }}
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: mysql-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.mysql.storage }}

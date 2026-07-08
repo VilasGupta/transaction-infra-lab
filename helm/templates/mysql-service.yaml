@@ -1,0 +1,12 @@
+# Headless service — gives each StatefulSet pod a stable DNS name (mysql-0.mysql-service).
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-service
+spec:
+  selector:
+    app: mysql
+  clusterIP: None
+  ports:
+    - port: 3306
+      targetPort: 3306

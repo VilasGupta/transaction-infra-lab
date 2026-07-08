@@ -1,0 +1,8 @@
+apiVersion: v2
+name: transaction-infra-lab
+description: Helm chart for the transaction-infra-lab Go API and MySQL database.
+type: application
+# Chart version — increment when you change the chart templates or values structure.
+version: 0.1.0
+# App version — the version of the application being deployed.
+appVersion: "1.0.0"

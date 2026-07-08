@@ -1,3 +1,8 @@
+# NOTE: Running MySQL inside Kubernetes is for learning purposes only.
+# In production, use a managed database: AWS RDS, GCP Cloud SQL, Azure Database.
+# Managed DBs give you automated backups, failover, and read replicas out of the box.
+# Your app connects the same way — just a different hostname provisioned by Terraform.
+#
 # StatefulSet manages pods that need stable identity and persistent storage.
 # Unlike Deployments (where pods are interchangeable), StatefulSet pods have:
 #   - Stable, predictable names: mysql-0, mysql-1, etc.
