@@ -1,0 +1,36 @@
+# ArgoCD Application — tells ArgoCD what to deploy, from where, and to which cluster.
+# Apply this once: kubectl apply -f argocd/application.yaml
+# After that, ArgoCD watches the repo and syncs automatically on every push.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: transaction-infra-lab
+  # Must be in the argocd namespace — that's where ArgoCD looks for Application objects.
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/VilasGupta/transaction-infra-lab
+    # Branch to watch — any push to master-gin triggers a sync.
+    targetRevision: phase-7-argocd
+    # Path inside the repo where the Helm chart lives.
+    path: helm
+    helm:
+      valueFiles:
+        - values.yaml
+  destination:
+    # kubernetes.default.svc = the cluster ArgoCD itself is running in.
+    # In production this could point to a different cluster entirely.
+    server: https://kubernetes.default.svc
+    # ArgoCD will deploy into this namespace.
+    namespace: argocd-app
+  syncPolicy:
+    automated:
+      # prune: delete cluster resources that were removed from git.
+      prune: true
+      # selfHeal: revert any manual kubectl changes back to git state.
+      # This enforces git as the single source of truth.
+      selfHeal: true
+    syncOptions:
+      # Automatically create the namespace if it doesn't exist.
+      - CreateNamespace=true
