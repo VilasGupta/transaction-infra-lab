@@ -26,3 +26,9 @@ Thumbs.db
 # Build
 bin/
 dist/
+
+# Terraform
+terraform.tfstate
+terraform.tfstate.backup
+.terraform/
+.terraform.lock.hcl
