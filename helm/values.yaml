@@ -3,7 +3,7 @@
 # Or provide a separate values file: helm upgrade -f values-prod.yaml
 
 # Number of app pod replicas.
-replicaCount: 2
+replicaCount: 3
 
 image:
   repository: ghcr.io/vilasgupta/transaction-infra-lab
