@@ -20,6 +20,7 @@ _ "github.com/VilasGupta/transaction-infra-lab/docs"
 	"github.com/VilasGupta/transaction-infra-lab/internal/migrate"
 	"github.com/VilasGupta/transaction-infra-lab/internal/routes"
 	"github.com/VilasGupta/transaction-infra-lab/internal/store"
+	"github.com/VilasGupta/transaction-infra-lab/internal/telemetry"
 )
 
 // @title Transaction Service API
@@ -33,6 +34,12 @@ func main() {
 	slog.SetDefault(logger)
 
 	cfg := loadConfig()
+
+	shutdownTracer, err := telemetry.Setup(context.Background(), cfg.serviceName, cfg.otlpEndpoint)
+	if err != nil {
+		slog.Error("failed to setup tracer", "error", err)
+		os.Exit(1)
+	}
 
 	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true",
 		cfg.dbUser, cfg.dbPass, cfg.dbHost, cfg.dbPort, cfg.dbName)
@@ -90,26 +97,35 @@ func main() {
 		slog.Error("server forced to shutdown", "error", err)
 		os.Exit(1)
 	}
+
+	// Flush any buffered spans before exit.
+	if err := shutdownTracer(ctx); err != nil {
+		slog.Error("failed to shutdown tracer", "error", err)
+	}
 	slog.Info("server stopped")
 }
 
 type config struct {
-	dbHost     string
-	dbPort     string
-	dbUser     string
-	dbPass     string
-	dbName     string
-	serverPort string
+	dbHost       string
+	dbPort       string
+	dbUser       string
+	dbPass       string
+	dbName       string
+	serverPort   string
+	serviceName  string
+	otlpEndpoint string
 }
 
 func loadConfig() config {
 	return config{
-		dbHost:     envOrDefault("DB_HOST", "localhost"),
-		dbPort:     envOrDefault("DB_PORT", "3306"),
-		dbUser:     envOrDefault("DB_USER", "root"),
-		dbPass:     envOrDefault("DB_PASSWORD", ""),
-		dbName:     envOrDefault("DB_NAME", "transactions"),
-		serverPort: envOrDefault("SERVER_PORT", "8080"),
+		dbHost:       envOrDefault("DB_HOST", "localhost"),
+		dbPort:       envOrDefault("DB_PORT", "3306"),
+		dbUser:       envOrDefault("DB_USER", "root"),
+		dbPass:       envOrDefault("DB_PASSWORD", ""),
+		dbName:       envOrDefault("DB_NAME", "transactions"),
+		serverPort:   envOrDefault("SERVER_PORT", "8080"),
+		serviceName:  envOrDefault("OTEL_SERVICE_NAME", "transaction-infra-lab"),
+		otlpEndpoint: envOrDefault("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4318"),
 	}
 }
 

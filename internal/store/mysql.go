@@ -7,11 +7,17 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
 	"github.com/VilasGupta/transaction-infra-lab/internal/middleware"
 	"github.com/VilasGupta/transaction-infra-lab/internal/model"
 	"github.com/go-sql-driver/mysql"
 	"github.com/shopspring/decimal"
 )
+
+var tracer = otel.Tracer("store")
 
 // MySQLStore implements Store using a MySQL database.
 type MySQLStore struct {
@@ -29,6 +35,9 @@ func (s *MySQLStore) log(ctx context.Context) *slog.Logger {
 
 // CreateAccount inserts a new account. Returns the existing account with ErrDuplicate if the document number is already taken.
 func (s *MySQLStore) CreateAccount(ctx context.Context, documentNumber string) (model.Account, error) {
+	ctx, span := tracer.Start(ctx, "store.CreateAccount")
+	defer span.End()
+
 	result, err := s.db.ExecContext(ctx,
 		"INSERT INTO accounts (document_number) VALUES (?)", documentNumber)
 	if err != nil {
@@ -70,6 +79,10 @@ func isDuplicateKey(err error) bool {
 
 // GetAccount retrieves an account by ID. Returns ErrNotFound if it doesn't exist.
 func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, error) {
+	ctx, span := tracer.Start(ctx, "store.GetAccount")
+	defer span.End()
+	span.SetAttributes(attribute.Int64("account_id", id))
+
 	var account model.Account
 	err := s.db.QueryRowContext(ctx,
 		"SELECT account_id, document_number, balance, status FROM accounts WHERE account_id = ?", id,
@@ -79,6 +92,8 @@ func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, e
 		return model.Account{}, ErrNotFound
 	}
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		s.log(ctx).Error("failed to get account", "account_id", id, "error", err)
 	}
 	return account, err
@@ -86,6 +101,10 @@ func (s *MySQLStore) GetAccount(ctx context.Context, id int64) (model.Account, e
 
 // DeleteAccount soft-deletes an account by setting status to inactive. Returns ErrNotFound if it doesn't exist.
 func (s *MySQLStore) DeleteAccount(ctx context.Context, id int64) error {
+	ctx, span := tracer.Start(ctx, "store.DeleteAccount")
+	defer span.End()
+	span.SetAttributes(attribute.Int64("account_id", id))
+
 	result, err := s.db.ExecContext(ctx,
 		"UPDATE accounts SET status = ? WHERE account_id = ?", model.AccountStatusInactive, id)
 	if err != nil {
@@ -107,6 +126,10 @@ func (s *MySQLStore) DeleteAccount(ctx context.Context, id int64) error {
 // PatchAccount updates an account's document number. Returns ErrNotFound if it doesn't exist,
 // ErrDuplicate if the document number is already taken by another account.
 func (s *MySQLStore) PatchAccount(ctx context.Context, id int64, documentNumber string) (model.Account, error) {
+	ctx, span := tracer.Start(ctx, "store.PatchAccount")
+	defer span.End()
+	span.SetAttributes(attribute.Int64("account_id", id))
+
 	if _, err := s.GetAccount(ctx, id); err != nil {
 		return model.Account{}, err
 	}
@@ -140,6 +163,10 @@ func (s *MySQLStore) PurgeDeletedAccounts(ctx context.Context) (int64, error) {
 }
 
 func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error) {
+	ctx, span := tracer.Start(ctx, "store.AccountStatement")
+	defer span.End()
+	span.SetAttributes(attribute.Int64("account_id", accountID))
+
 	var total int
 	err := s.db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM transactions WHERE account_id = ?", accountID,
@@ -182,6 +209,14 @@ func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limi
 
 // CreateTransaction inserts a transaction and re-queries it to capture the server-generated event_date.
 func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error) {
+	ctx, span := tracer.Start(ctx, "store.CreateTransaction")
+	defer span.End()
+	span.SetAttributes(
+		attribute.Int64("account_id", accountID),
+		attribute.Int("operation_type_id", operationTypeID),
+		attribute.String("amount", amount.String()),
+	)
+
 	dbTX, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		s.log(ctx).Error("failed to begin transaction", "account_id", accountID, "error", err)
@@ -243,6 +278,15 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 }
 
 func (s *MySQLStore) Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error) {
+	ctx, span := tracer.Start(ctx, "store.Transfer")
+	defer span.End()
+	span.SetAttributes(
+		attribute.Int64("from_account_id", fromAccountID),
+		attribute.Int64("to_account_id", toAccountID),
+		attribute.String("amount", amount.String()),
+		attribute.String("transfer_id", transferID),
+	)
+
 	dbTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		s.log(ctx).Error("failed to begin transfer transaction", "from_account_id", fromAccountID, "to_account_id", toAccountID, "error", err)

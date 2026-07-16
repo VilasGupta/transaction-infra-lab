@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
 	"github.com/VilasGupta/transaction-infra-lab/internal/handler"
 	"github.com/VilasGupta/transaction-infra-lab/internal/middleware"
@@ -19,6 +20,9 @@ import (
 func Setup(h *handler.Handler, m *middleware.MetricsMiddleware, logger *slog.Logger) *gin.Engine {
 	router := gin.New()
 
+	// otelgin automatically creates a span for every request and propagates
+	// the trace context so child spans (DB calls etc) attach to the same trace.
+	router.Use(otelgin.Middleware("transaction-infra-lab"))
 	router.Use(middleware.RequestID())
 	router.Use(middleware.Logging(logger))
 	router.Use(m.Handler())
