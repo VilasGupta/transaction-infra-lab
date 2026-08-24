@@ -22,7 +22,7 @@ type Store interface {
 	DeleteAccount(ctx context.Context, id int64) error
 	PatchAccount(ctx context.Context, id int64, documentNumber string) (model.Account, error)
 	Transfer(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error)
-	CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error)
+	CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal, idempotencyKey string) (model.Transaction, error)
 	AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
 	PurgeDeletedAccounts(ctx context.Context) (int64, error)
 }

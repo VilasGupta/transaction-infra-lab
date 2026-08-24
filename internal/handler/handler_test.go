@@ -27,7 +27,7 @@ type mockStore struct {
 	getAccountFn        func(ctx context.Context, id int64) (model.Account, error)
 	deleteAccountFn     func(ctx context.Context, id int64) error
 	patchAccountFn      func(ctx context.Context, id int64, documentNumber string) (model.Account, error)
-	createTransactionFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
+	createTransactionFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal, idempotencyKey string) (model.Transaction, error)
 	transferFn          func(ctx context.Context, fromAccountID int64, toAccountID int64, amount decimal.Decimal, transferID string) ([]model.Transaction, error)
 	accountStatementFn  func(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error)
 }
@@ -48,8 +48,8 @@ func (m *mockStore) PatchAccount(ctx context.Context, id int64, documentNumber s
 	return m.patchAccountFn(ctx, id, documentNumber)
 }
 
-func (m *mockStore) CreateTransaction(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error) {
-	return m.createTransactionFn(ctx, accountID, opTypeID, amount)
+func (m *mockStore) CreateTransaction(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal, idempotencyKey string) (model.Transaction, error) {
+	return m.createTransactionFn(ctx, accountID, opTypeID, amount, idempotencyKey)
 }
 
 func (m *mockStore) AccountStatement(ctx context.Context, accountID int64, limit int, offset int) ([]model.StatementTransaction, int, error) {
@@ -566,22 +566,24 @@ func TestCreateTransaction(t *testing.T) {
 	fixedTime := time.Date(2020, 1, 1, 10, 32, 7, 0, time.UTC)
 
 	tests := []struct {
-		name       string
-		body       string
-		getAccFn   func(ctx context.Context, id int64) (model.Account, error)
-		createTxFn func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal) (model.Transaction, error)
-		wantStatus int
-		wantAmount *decimal.Decimal
-		wantCode   string
-		wantErrMsg string
+		name           string
+		body           string
+		idempotencyKey string
+		getAccFn       func(ctx context.Context, id int64) (model.Account, error)
+		createTxFn     func(ctx context.Context, accountID int64, opTypeID int, amount decimal.Decimal, idempotencyKey string) (model.Transaction, error)
+		wantStatus     int
+		wantAmount     *decimal.Decimal
+		wantCode       string
+		wantErrMsg     string
 	}{
 		{
-			name: "credit voucher stores positive amount",
-			body: `{"account_id": 1, "operation_type_id": 4, "amount": 123.45}`,
+			name:           "credit voucher stores positive amount",
+			body:           `{"account_id": 1, "operation_type_id": 4, "amount": 123.45}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
-			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
+			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal, _ string) (model.Transaction, error) {
 				return model.Transaction{
 					TransactionID: 1, AccountID: 1, OperationTypeID: 4,
 					Amount: amount, EventDate: fixedTime,
@@ -591,12 +593,13 @@ func TestCreateTransaction(t *testing.T) {
 			wantAmount: decPtr(decimal.NewFromFloat(123.45)),
 		},
 		{
-			name: "normal purchase stores negative amount",
-			body: `{"account_id": 1, "operation_type_id": 1, "amount": 50.0}`,
+			name:           "normal purchase stores negative amount",
+			body:           `{"account_id": 1, "operation_type_id": 1, "amount": 50.0}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
-			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
+			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal, _ string) (model.Transaction, error) {
 				return model.Transaction{
 					TransactionID: 1, AccountID: 1, OperationTypeID: 1,
 					Amount: amount, EventDate: fixedTime,
@@ -606,12 +609,13 @@ func TestCreateTransaction(t *testing.T) {
 			wantAmount: decPtr(decimal.NewFromFloat(-50.0)),
 		},
 		{
-			name: "purchase with installments stores negative amount",
-			body: `{"account_id": 1, "operation_type_id": 2, "amount": 23.5}`,
+			name:           "purchase with installments stores negative amount",
+			body:           `{"account_id": 1, "operation_type_id": 2, "amount": 23.5}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
-			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
+			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal, _ string) (model.Transaction, error) {
 				return model.Transaction{
 					TransactionID: 1, AccountID: 1, OperationTypeID: 2,
 					Amount: amount, EventDate: fixedTime,
@@ -621,12 +625,13 @@ func TestCreateTransaction(t *testing.T) {
 			wantAmount: decPtr(decimal.NewFromFloat(-23.5)),
 		},
 		{
-			name: "withdrawal stores negative amount",
-			body: `{"account_id": 1, "operation_type_id": 3, "amount": 18.7}`,
+			name:           "withdrawal stores negative amount",
+			body:           `{"account_id": 1, "operation_type_id": 3, "amount": 18.7}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
-			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal) (model.Transaction, error) {
+			createTxFn: func(_ context.Context, _ int64, _ int, amount decimal.Decimal, _ string) (model.Transaction, error) {
 				return model.Transaction{
 					TransactionID: 1, AccountID: 1, OperationTypeID: 3,
 					Amount: amount, EventDate: fixedTime,
@@ -636,43 +641,57 @@ func TestCreateTransaction(t *testing.T) {
 			wantAmount: decPtr(decimal.NewFromFloat(-18.7)),
 		},
 		{
-			name:       "invalid json",
-			body:       `{bad}`,
-			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeInvalidBody,
-			wantErrMsg: "invalid request body",
+			name:           "missing idempotency key",
+			body:           `{"account_id": 1, "operation_type_id": 1, "amount": 10}`,
+			idempotencyKey: "",
+			wantStatus:     http.StatusBadRequest,
+			wantCode:       CodeIdempotencyKeyRequired,
+			wantErrMsg:     "idempotency key is required",
 		},
 		{
-			name:       "missing account_id",
-			body:       `{"operation_type_id": 1, "amount": 10}`,
-			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeAccountIDRequired,
-			wantErrMsg: "account_id is required",
+			name:           "invalid json",
+			body:           `{bad}`,
+			idempotencyKey: "uuid_123",
+			wantStatus:     http.StatusBadRequest,
+			wantCode:       CodeInvalidBody,
+			wantErrMsg:     "invalid request body",
 		},
 		{
-			name:       "zero amount",
-			body:       `{"account_id": 1, "operation_type_id": 1, "amount": 0}`,
-			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeAmountInvalid,
-			wantErrMsg: "amount must be greater than zero",
+			name:           "missing account_id",
+			body:           `{"operation_type_id": 1, "amount": 10}`,
+			idempotencyKey: "uuid_123",
+			wantStatus:     http.StatusBadRequest,
+			wantCode:       CodeAccountIDRequired,
+			wantErrMsg:     "account_id is required",
 		},
 		{
-			name:       "negative amount",
-			body:       `{"account_id": 1, "operation_type_id": 1, "amount": -10}`,
-			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeAmountInvalid,
-			wantErrMsg: "amount must be greater than zero",
+			name:           "zero amount",
+			body:           `{"account_id": 1, "operation_type_id": 1, "amount": 0}`,
+			idempotencyKey: "uuid_123",
+			wantStatus:     http.StatusBadRequest,
+			wantCode:       CodeAmountInvalid,
+			wantErrMsg:     "amount must be greater than zero",
 		},
 		{
-			name:       "invalid operation type",
-			body:       `{"account_id": 1, "operation_type_id": 99, "amount": 10}`,
-			wantStatus: http.StatusBadRequest,
-			wantCode:   CodeInvalidOperationType,
-			wantErrMsg: "invalid operation_type_id",
+			name:           "negative amount",
+			body:           `{"account_id": 1, "operation_type_id": 1, "amount": -10}`,
+			idempotencyKey: "uuid_123",
+			wantStatus:     http.StatusBadRequest,
+			wantCode:       CodeAmountInvalid,
+			wantErrMsg:     "amount must be greater than zero",
 		},
 		{
-			name: "account not found",
-			body: `{"account_id": 999, "operation_type_id": 1, "amount": 10}`,
+			name:           "invalid operation type",
+			body:           `{"account_id": 1, "operation_type_id": 99, "amount": 10}`,
+			idempotencyKey: "uuid_123",
+			wantStatus:     http.StatusBadRequest,
+			wantCode:       CodeInvalidOperationType,
+			wantErrMsg:     "invalid operation_type_id",
+		},
+		{
+			name:           "account not found",
+			body:           `{"account_id": 999, "operation_type_id": 1, "amount": 10}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{}, store.ErrNotFound
 			},
@@ -681,12 +700,13 @@ func TestCreateTransaction(t *testing.T) {
 			wantErrMsg: "account not found",
 		},
 		{
-			name: "store create transaction error",
-			body: `{"account_id": 1, "operation_type_id": 1, "amount": 10}`,
+			name:           "store create transaction error",
+			body:           `{"account_id": 1, "operation_type_id": 1, "amount": 10}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
-			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal) (model.Transaction, error) {
+			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal, _ string) (model.Transaction, error) {
 				return model.Transaction{}, assert.AnError
 			},
 			wantStatus: http.StatusInternalServerError,
@@ -694,12 +714,13 @@ func TestCreateTransaction(t *testing.T) {
 			wantErrMsg: "failed to create transaction",
 		},
 		{
-			name: "insufficient balance",
-			body: `{"account_id":1, "operation_type_id":1, "amount":1000}`,
+			name:           "insufficient balance",
+			body:           `{"account_id":1, "operation_type_id":1, "amount":1000}`,
+			idempotencyKey: "uuid_123",
 			getAccFn: func(_ context.Context, _ int64) (model.Account, error) {
 				return model.Account{AccountID: 1, Status: model.AccountStatusActive}, nil
 			},
-			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal) (model.Transaction, error) {
+			createTxFn: func(_ context.Context, _ int64, _ int, _ decimal.Decimal, _ string) (model.Transaction, error) {
 				return model.Transaction{}, store.ErrInsufficientBalance
 			},
 			wantStatus: http.StatusUnprocessableEntity,
@@ -719,7 +740,7 @@ func TestCreateTransaction(t *testing.T) {
 				}
 			}
 			if ms.createTransactionFn == nil {
-				ms.createTransactionFn = func(_ context.Context, _ int64, _ int, _ decimal.Decimal) (model.Transaction, error) {
+				ms.createTransactionFn = func(_ context.Context, _ int64, _ int, _ decimal.Decimal, _ string) (model.Transaction, error) {
 					return model.Transaction{}, nil
 				}
 			}
@@ -728,6 +749,9 @@ func TestCreateTransaction(t *testing.T) {
 			router := setupRouter(h)
 
 			req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(tt.body))
+			if tt.idempotencyKey != "" {
+				req.Header.Set("Idempotency-Key", tt.idempotencyKey)
+			}
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 

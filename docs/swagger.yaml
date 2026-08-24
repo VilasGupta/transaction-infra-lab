@@ -3,7 +3,7 @@ definitions:
   handler.errorResponse:
     properties:
       code:
-        type: integer
+        type: string
       message:
         type: string
     type: object
@@ -15,6 +15,8 @@ definitions:
         type: number
       document_number:
         type: string
+      status:
+        type: integer
     type: object
   model.CreateAccountRequest:
     properties:
@@ -38,6 +40,11 @@ definitions:
         type: integer
       total:
         type: integer
+    type: object
+  model.PatchAccountRequest:
+    properties:
+      document_number:
+        type: string
     type: object
   model.StatementResponse:
     properties:
@@ -73,6 +80,8 @@ definitions:
         type: number
       event_date:
         type: string
+      idempotency_key:
+        type: string
       operation_type_id:
         type: integer
       transaction_id:
@@ -96,7 +105,7 @@ info:
   title: Transaction Service API
   version: "1.0"
 paths:
-  /accounts:
+  /api/v1/accounts:
     post:
       consumes:
       - application/json
@@ -131,7 +140,34 @@ paths:
       summary: Create account
       tags:
       - accounts
-  /accounts/{accountId}:
+  /api/v1/accounts/{accountId}:
+    delete:
+      description: Soft-delete an account by ID (marks it inactive; does not remove
+        transaction history)
+      parameters:
+      - description: Account ID
+        in: path
+        name: accountId
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: Account deleted
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Delete account
+      tags:
+      - accounts
     get:
       description: Retrieve account details by account ID
       parameters:
@@ -162,7 +198,49 @@ paths:
       summary: Get account
       tags:
       - accounts
-  /accounts/{accountId}/statement:
+    patch:
+      consumes:
+      - application/json
+      description: Update an account's document number
+      parameters:
+      - description: Account ID
+        in: path
+        name: accountId
+        required: true
+        type: integer
+      - description: Account update payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.PatchAccountRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Account'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Update account
+      tags:
+      - accounts
+  /api/v1/accounts/{accountId}/statement:
     get:
       description: Retrieve account statement by account ID
       parameters:
@@ -203,7 +281,7 @@ paths:
       summary: Get account statement
       tags:
       - accounts
-  /transactions:
+  /api/v1/transactions:
     post:
       consumes:
       - application/json
@@ -217,6 +295,11 @@ paths:
         required: true
         schema:
           $ref: '#/definitions/model.CreateTransactionRequest'
+      - description: Idempotency Key for the request
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
       produces:
       - application/json
       responses:
@@ -239,7 +322,7 @@ paths:
       summary: Create transaction
       tags:
       - transactions
-  /transfer:
+  /api/v1/transfer:
     post:
       consumes:
       - application/json
@@ -259,8 +342,8 @@ paths:
       produces:
       - application/json
       responses:
-        "201":
-          description: Created
+        "200":
+          description: OK
           schema:
             items:
               $ref: '#/definitions/model.Transaction'

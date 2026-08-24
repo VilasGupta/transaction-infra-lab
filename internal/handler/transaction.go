@@ -19,6 +19,7 @@ import (
 // @Accept json
 // @Produce json
 // @Param request body model.CreateTransactionRequest true "Transaction creation payload"
+// @Param Idempotency-Key header string true "Idempotency Key for the request"
 // @Success 201 {object} model.Transaction
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
@@ -26,6 +27,13 @@ import (
 // @Router /api/v1/transactions [post]
 func (h *Handler) CreateTransaction(c *gin.Context) {
 	log := middleware.LoggerFrom(c.Request.Context())
+
+	idempotencyKey := c.GetHeader("Idempotency-Key")
+	if idempotencyKey == "" {
+		log.Warn("missing idempotency key")
+		respondError(c, http.StatusBadRequest, CodeIdempotencyKeyRequired, "idempotency key is required")
+		return
+	}
 
 	var req model.CreateTransactionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -72,7 +80,7 @@ func (h *Handler) CreateTransaction(c *gin.Context) {
 		return
 	}
 
-	tx, err := h.store.CreateTransaction(c.Request.Context(), req.AccountID, req.OperationTypeID, signedAmount)
+	tx, err := h.store.CreateTransaction(c.Request.Context(), req.AccountID, req.OperationTypeID, signedAmount, idempotencyKey)
 	if err != nil {
 		if errors.Is(err, store.ErrInsufficientBalance) {
 			log.Warn("insufficient balance", "account_id", req.AccountID, "amount", signedAmount)

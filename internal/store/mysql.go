@@ -208,13 +208,14 @@ func (s *MySQLStore) AccountStatement(ctx context.Context, accountID int64, limi
 }
 
 // CreateTransaction inserts a transaction and re-queries it to capture the server-generated event_date.
-func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal) (model.Transaction, error) {
+func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, operationTypeID int, amount decimal.Decimal, idempotencyKey string) (model.Transaction, error) {
 	ctx, span := tracer.Start(ctx, "store.CreateTransaction")
 	defer span.End()
 	span.SetAttributes(
 		attribute.Int64("account_id", accountID),
 		attribute.Int("operation_type_id", operationTypeID),
 		attribute.String("amount", amount.String()),
+		attribute.String("idempotency_key", idempotencyKey),
 	)
 
 	dbTX, err := s.db.BeginTx(ctx, nil)
@@ -234,6 +235,23 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 		return model.Transaction{}, err
 	}
 
+	var existing model.Transaction
+	err = dbTX.QueryRowContext(ctx,
+		"SELECT transaction_id, account_id, idempotency_key, operation_type_id, amount, event_date FROM transactions WHERE idempotency_key = ?", idempotencyKey,
+	).Scan(&existing.TransactionID, &existing.AccountID, &existing.IdempotencyKey, &existing.OperationTypeID, &existing.Amount, &existing.EventDate)
+	if err == nil {
+		s.log(ctx).Info("duplicate transaction request, returning existing result", "idempotency_key", idempotencyKey)
+		if err := dbTX.Commit(); err != nil {
+			s.log(ctx).Error("failed to commit idempotent transaction lookup", "account_id", accountID, "error", err)
+			return model.Transaction{}, err
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		s.log(ctx).Error("failed to check idempotency for transaction", "idempotency_key", idempotencyKey, "error", err)
+		return model.Transaction{}, err
+	}
+
 	newBalance := currentBalance.Add(amount)
 	if newBalance.IsNegative() {
 		return model.Transaction{}, ErrInsufficientBalance
@@ -247,8 +265,8 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 	}
 
 	result, err := dbTX.ExecContext(ctx,
-		"INSERT INTO transactions (account_id, operation_type_id, amount) VALUES (?, ?, ?)",
-		accountID, operationTypeID, amount.StringFixed(2))
+		"INSERT INTO transactions (account_id, idempotency_key, operation_type_id, amount) VALUES (?, ?, ?, ?)",
+		accountID, idempotencyKey, operationTypeID, amount.StringFixed(2))
 	if err != nil {
 		s.log(ctx).Error("failed to insert transaction", "account_id", accountID, "error", err)
 		return model.Transaction{}, err
@@ -262,8 +280,8 @@ func (s *MySQLStore) CreateTransaction(ctx context.Context, accountID int64, ope
 
 	var tx model.Transaction
 	err = dbTX.QueryRowContext(ctx,
-		"SELECT transaction_id, account_id, operation_type_id, amount, event_date FROM transactions WHERE transaction_id = ?", id,
-	).Scan(&tx.TransactionID, &tx.AccountID, &tx.OperationTypeID, &tx.Amount, &tx.EventDate)
+		"SELECT transaction_id, account_id, idempotency_key, operation_type_id, amount, event_date FROM transactions WHERE transaction_id = ?", id,
+	).Scan(&tx.TransactionID, &tx.AccountID, &tx.IdempotencyKey, &tx.OperationTypeID, &tx.Amount, &tx.EventDate)
 	if err != nil {
 		s.log(ctx).Error("failed to re-query transaction after insert", "transaction_id", id, "error", err)
 		return model.Transaction{}, err
